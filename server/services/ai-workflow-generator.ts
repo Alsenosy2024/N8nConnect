@@ -19,6 +19,71 @@ function getOpenAI() {
   return new OpenAI({ apiKey });
 }
 
+// Helper function to call OpenAI with timeout and fallback
+async function callWithLLMTimeout(
+  openai: OpenAI, 
+  params: any,
+  options: { timeoutMs?: number; maxTokens?: number; fallbackModel?: string } = {}
+) {
+  const { timeoutMs = 30000, maxTokens = 1200, fallbackModel = 'gpt-4o-mini' } = options;
+  
+  // Add defaults to params
+  const enhancedParams = {
+    ...params,
+    max_tokens: maxTokens,
+    temperature: 0.2
+  };
+  
+  // Create abort controller for timeout
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  
+  try {
+    // Try primary model
+    const response = await openai.chat.completions.create({
+      ...enhancedParams,
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    return response;
+  } catch (error: any) {
+    clearTimeout(timeoutId);
+    
+    // If timeout or model error, try fallback
+    if (error.name === 'AbortError' || error.message?.includes('model') || error.message?.includes('json')) {
+      console.log(`Primary model failed (${error.message}), trying fallback model: ${fallbackModel}`);
+      
+      // Remove response_format if it caused issues and add strict JSON instruction
+      const fallbackParams = { ...enhancedParams };
+      if (fallbackParams.response_format?.type === 'json_object') {
+        delete fallbackParams.response_format;
+        fallbackParams.messages = [
+          { role: 'system', content: 'You MUST respond with valid JSON only. No other text.' },
+          ...fallbackParams.messages
+        ];
+      }
+      fallbackParams.model = fallbackModel;
+      
+      const fallbackController = new AbortController();
+      const fallbackTimeoutId = setTimeout(() => fallbackController.abort(), timeoutMs);
+      
+      try {
+        const response = await openai.chat.completions.create({
+          ...fallbackParams,
+          signal: fallbackController.signal
+        });
+        clearTimeout(fallbackTimeoutId);
+        return response;
+      } catch (fallbackError) {
+        clearTimeout(fallbackTimeoutId);
+        throw fallbackError;
+      }
+    }
+    
+    throw error;
+  }
+}
+
 // Health check for OpenAI connection
 export async function testOpenAIConnection(): Promise<{ success: boolean; message: string }> {
   try {
@@ -188,12 +253,22 @@ Consider:
 - Data validation requirements
 `;
 
-      console.log('AI analyze invoking getOpenAI');
-      const response = await getOpenAI().chat.completions.create({
+      console.log('🔍 analyze:start - Beginning workflow analysis...');
+      const startTime = Date.now();
+      const openai = getOpenAI();
+      
+      const response = await callWithLLMTimeout(openai, {
         model: "gpt-5",
         messages: [{ role: "user", content: prompt }],
-        response_format: { type: "json_object" },
+        response_format: { type: "json_object" }
+      }, {
+        timeoutMs: 30000,
+        maxTokens: 800,
+        fallbackModel: 'gpt-4o-mini'
       });
+      
+      const duration = Date.now() - startTime;
+      console.log(`✅ analyze:done t=${duration}ms - Analysis completed successfully`);
 
       const analysis = JSON.parse(response.choices[0].message.content!);
       
@@ -296,12 +371,22 @@ REQUIREMENTS:
 Generate a working workflow that can be imported directly into n8n.
 `;
 
-      console.log('AI analyze invoking getOpenAI');
-      const response = await getOpenAI().chat.completions.create({
+      console.log('🔧 generate:start - Beginning workflow generation...');
+      const startTime = Date.now();
+      const openai = getOpenAI();
+      
+      const response = await callWithLLMTimeout(openai, {
         model: "gpt-5",
         messages: [{ role: "user", content: prompt }],
-        response_format: { type: "json_object" },
+        response_format: { type: "json_object" }
+      }, {
+        timeoutMs: 35000,
+        maxTokens: 1500,
+        fallbackModel: 'gpt-4o-mini'
       });
+      
+      const duration = Date.now() - startTime;
+      console.log(`✅ generate:done t=${duration}ms - Workflow generation completed successfully`);
 
       const workflowData = JSON.parse(response.choices[0].message.content!);
       
