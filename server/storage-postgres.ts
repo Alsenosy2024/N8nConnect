@@ -6,11 +6,26 @@ import {
   type WorkflowExecution, type InsertWorkflowExecution,
   type NodeExecution, type InsertNodeExecution,
   type WorkflowMetrics, type InsertWorkflowMetrics,
+  // Enhanced MCP Feature Types
+  type McpSession, type InsertMcpSession,
+  type McpTimelineStep, type InsertMcpTimelineStep,
+  type McpNote, type InsertMcpNote,
+  type McpNoteHistory, type InsertMcpNoteHistory,
+  type McpCommand, type InsertMcpCommand,
+  type McpCanvasLayout, type InsertMcpCanvasLayout,
+  type McpSyncEvent, type InsertMcpSyncEvent,
   workflowExecutions,
   nodeExecutions,
   workflowMetrics,
   activityLog,
-  mcpToolUsage
+  mcpToolUsage,
+  mcpSessions,
+  mcpTimelineSteps,
+  mcpNotes,
+  mcpNoteHistory,
+  mcpCommands,
+  mcpCanvasLayouts,
+  mcpSyncEvents
 } from "@shared/schema";
 import { drizzle } from 'drizzle-orm/neon-http';
 import { neon } from '@neondatabase/serverless';
@@ -198,5 +213,277 @@ export class PostgresStorage implements IStorage {
         .where(and(...conditions))
         .orderBy(desc(mcpToolUsage.executedAt));
     }
+  }
+
+  // ===== ENHANCED MCP FEATURES IMPLEMENTATION =====
+  
+  // MCP Session Management
+  async createMcpSession(session: InsertMcpSession): Promise<McpSession> {
+    const [result] = await db.insert(mcpSessions).values(session).returning();
+    return result;
+  }
+
+  async updateMcpSession(id: string, updates: Partial<InsertMcpSession>): Promise<McpSession | undefined> {
+    const [result] = await db.update(mcpSessions)
+      .set(updates)
+      .where(eq(mcpSessions.id, id))
+      .returning();
+    return result;
+  }
+
+  async getMcpSession(id: string): Promise<McpSession | undefined> {
+    const [result] = await db.select()
+      .from(mcpSessions)
+      .where(eq(mcpSessions.id, id))
+      .limit(1);
+    return result;
+  }
+
+  async getMcpSessionsByStatus(statuses: string[]): Promise<McpSession[]> {
+    return await db.select()
+      .from(mcpSessions)
+      .where(sql`${mcpSessions.status} = ANY(${statuses})`);
+  }
+
+  async listMcpSessions(limit = 50): Promise<McpSession[]> {
+    return await db.select()
+      .from(mcpSessions)
+      .orderBy(desc(mcpSessions.startedAt))
+      .limit(limit);
+  }
+
+  // Timeline Step Management
+  async createMcpTimelineStep(step: InsertMcpTimelineStep): Promise<McpTimelineStep> {
+    const [result] = await db.insert(mcpTimelineSteps).values(step).returning();
+    return result;
+  }
+
+  async updateMcpTimelineStep(id: string, updates: Partial<InsertMcpTimelineStep>): Promise<McpTimelineStep | undefined> {
+    const [result] = await db.update(mcpTimelineSteps)
+      .set(updates)
+      .where(eq(mcpTimelineSteps.id, id))
+      .returning();
+    return result;
+  }
+
+  async getMcpTimelineStep(id: string): Promise<McpTimelineStep | undefined> {
+    const [result] = await db.select()
+      .from(mcpTimelineSteps)
+      .where(eq(mcpTimelineSteps.id, id))
+      .limit(1);
+    return result;
+  }
+
+  async getMcpTimelineStepByName(sessionId: string, stepName: string): Promise<McpTimelineStep | undefined> {
+    const [result] = await db.select()
+      .from(mcpTimelineSteps)
+      .where(and(
+        eq(mcpTimelineSteps.sessionId, sessionId),
+        eq(mcpTimelineSteps.stepName, stepName)
+      ))
+      .limit(1);
+    return result;
+  }
+
+  async getMcpTimelineSteps(sessionId: string): Promise<McpTimelineStep[]> {
+    return await db.select()
+      .from(mcpTimelineSteps)
+      .where(eq(mcpTimelineSteps.sessionId, sessionId))
+      .orderBy(mcpTimelineSteps.stepNumber);
+  }
+
+  // Notes Management
+  async createMcpNote(note: InsertMcpNote): Promise<McpNote> {
+    const [result] = await db.insert(mcpNotes).values(note).returning();
+    return result;
+  }
+
+  async updateMcpNote(id: string, updates: Partial<InsertMcpNote>): Promise<McpNote | undefined> {
+    const updatesWithVersion = {
+      ...updates,
+      updatedAt: new Date().toISOString()
+    };
+    
+    const [result] = await db.update(mcpNotes)
+      .set(updatesWithVersion)
+      .where(eq(mcpNotes.id, id))
+      .returning();
+    return result;
+  }
+
+  async getMcpNote(id: string): Promise<McpNote | undefined> {
+    const [result] = await db.select()
+      .from(mcpNotes)
+      .where(eq(mcpNotes.id, id))
+      .limit(1);
+    return result;
+  }
+
+  async getMcpNotes(sessionId: string): Promise<McpNote[]> {
+    return await db.select()
+      .from(mcpNotes)
+      .where(and(
+        eq(mcpNotes.sessionId, sessionId),
+        sql`${mcpNotes.status} != 'deleted'`
+      ))
+      .orderBy(desc(mcpNotes.createdAt));
+  }
+
+  async getMcpNotesByType(sessionId: string, type: string): Promise<McpNote[]> {
+    return await db.select()
+      .from(mcpNotes)
+      .where(and(
+        eq(mcpNotes.sessionId, sessionId),
+        eq(mcpNotes.type, type),
+        sql`${mcpNotes.status} != 'deleted'`
+      ));
+  }
+
+  async deleteMcpNote(id: string): Promise<boolean> {
+    const [result] = await db.update(mcpNotes)
+      .set({ 
+        status: 'deleted',
+        updatedAt: new Date().toISOString()
+      })
+      .where(eq(mcpNotes.id, id))
+      .returning();
+    return !!result;
+  }
+
+  // Note History Management
+  async createMcpNoteHistory(history: InsertMcpNoteHistory): Promise<McpNoteHistory> {
+    const [result] = await db.insert(mcpNoteHistory).values(history).returning();
+    return result;
+  }
+
+  async getMcpNoteHistory(noteId: string): Promise<McpNoteHistory[]> {
+    return await db.select()
+      .from(mcpNoteHistory)
+      .where(eq(mcpNoteHistory.noteId, noteId))
+      .orderBy(desc(mcpNoteHistory.createdAt));
+  }
+
+  // Command Management
+  async createMcpCommand(command: InsertMcpCommand): Promise<McpCommand> {
+    const [result] = await db.insert(mcpCommands).values(command).returning();
+    return result;
+  }
+
+  async updateMcpCommand(id: string, updates: Partial<InsertMcpCommand>): Promise<McpCommand | undefined> {
+    const [result] = await db.update(mcpCommands)
+      .set(updates)
+      .where(eq(mcpCommands.id, id))
+      .returning();
+    return result;
+  }
+
+  async getMcpCommand(id: string): Promise<McpCommand | undefined> {
+    const [result] = await db.select()
+      .from(mcpCommands)
+      .where(eq(mcpCommands.id, id))
+      .limit(1);
+    return result;
+  }
+
+  async getMcpCommands(sessionId: string): Promise<McpCommand[]> {
+    return await db.select()
+      .from(mcpCommands)
+      .where(eq(mcpCommands.sessionId, sessionId))
+      .orderBy(desc(mcpCommands.executedAt));
+  }
+
+  async getPendingMcpCommands(sessionId?: string): Promise<McpCommand[]> {
+    const conditions = [eq(mcpCommands.status, 'pending')];
+    if (sessionId) {
+      conditions.push(eq(mcpCommands.sessionId, sessionId));
+    }
+    
+    return await db.select()
+      .from(mcpCommands)
+      .where(and(...conditions));
+  }
+
+  // Canvas Layout Management
+  async createMcpCanvasLayout(layout: InsertMcpCanvasLayout): Promise<McpCanvasLayout> {
+    const [result] = await db.insert(mcpCanvasLayouts).values(layout).returning();
+    return result;
+  }
+
+  async updateMcpCanvasLayout(id: string, updates: Partial<InsertMcpCanvasLayout>): Promise<McpCanvasLayout | undefined> {
+    const updatesWithTimestamp = {
+      ...updates,
+      updatedAt: new Date().toISOString()
+    };
+    
+    const [result] = await db.update(mcpCanvasLayouts)
+      .set(updatesWithTimestamp)
+      .where(eq(mcpCanvasLayouts.id, id))
+      .returning();
+    return result;
+  }
+
+  async getMcpCanvasLayout(id: string): Promise<McpCanvasLayout | undefined> {
+    const [result] = await db.select()
+      .from(mcpCanvasLayouts)
+      .where(eq(mcpCanvasLayouts.id, id))
+      .limit(1);
+    return result;
+  }
+
+  async getMcpCanvasLayouts(sessionId: string): Promise<McpCanvasLayout[]> {
+    return await db.select()
+      .from(mcpCanvasLayouts)
+      .where(eq(mcpCanvasLayouts.sessionId, sessionId));
+  }
+
+  async getDefaultMcpCanvasLayout(sessionId: string): Promise<McpCanvasLayout | undefined> {
+    const [result] = await db.select()
+      .from(mcpCanvasLayouts)
+      .where(and(
+        eq(mcpCanvasLayouts.sessionId, sessionId),
+        eq(mcpCanvasLayouts.isDefault, 1)
+      ))
+      .limit(1);
+    return result;
+  }
+
+  // Sync Event Management
+  async createMcpSyncEvent(event: InsertMcpSyncEvent): Promise<McpSyncEvent> {
+    const [result] = await db.insert(mcpSyncEvents).values(event).returning();
+    return result;
+  }
+
+  async getUnprocessedMcpSyncEvents(sessionId?: string, limit = 100): Promise<McpSyncEvent[]> {
+    const conditions = [eq(mcpSyncEvents.processed, 0)];
+    if (sessionId) {
+      conditions.push(eq(mcpSyncEvents.sessionId, sessionId));
+    }
+    
+    return await db.select()
+      .from(mcpSyncEvents)
+      .where(and(...conditions))
+      .orderBy(mcpSyncEvents.timestamp)
+      .limit(limit);
+  }
+
+  async markMcpSyncEventProcessed(id: string): Promise<boolean> {
+    const [result] = await db.update(mcpSyncEvents)
+      .set({ processed: 1 })
+      .where(eq(mcpSyncEvents.id, id))
+      .returning();
+    return !!result;
+  }
+
+  async cleanupMcpSyncEvents(olderThanHours = 24): Promise<number> {
+    const cutoffTime = new Date(Date.now() - olderThanHours * 60 * 60 * 1000).toISOString();
+    
+    const results = await db.delete(mcpSyncEvents)
+      .where(and(
+        eq(mcpSyncEvents.processed, 1),
+        sql`${mcpSyncEvents.timestamp} < ${cutoffTime}`
+      ))
+      .returning();
+    
+    return results.length;
   }
 }
