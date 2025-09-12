@@ -9,7 +9,7 @@ import { webSocketService } from "./services/websocket.js";
 import { executionMonitor } from "./services/execution-monitor.js";
 import { storage } from "./storage.js";
 import { n8nApi } from "./services/n8n-api";
-import { aiWorkflowGenerator, type WorkflowRequest } from "./services/ai-workflow-generator";
+import { aiWorkflowGenerator, type WorkflowRequest, testOpenAIConnection } from "./services/ai-workflow-generator";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
@@ -236,6 +236,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // AI Test Connection Route
+  app.get('/api/ai/test-connection', async (req, res) => {
+    try {
+      const result = await testOpenAIConnection();
+      res.json(result);
+    } catch (error: any) {
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to test OpenAI connection'
+      });
+    }
+  });
+
   // AI Workflow Generation Routes
   app.post('/api/ai/analyze', async (req, res) => {
     try {
@@ -335,7 +348,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.logActivity({
           action: 'AI workflow created',
           description: `Generated workflow "${workflow.name}" deployed to n8n`,
-          timestamp: new Date().toISOString()
+          timestamp: new Date().toISOString(),
+          status: 'success'
         });
 
         res.json({
@@ -362,7 +376,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get('/api/ai/test-connection', async (req, res) => {
+  app.get('/api/n8n/test-connection', async (req, res) => {
     try {
       const result = await n8nApi.testConnection();
       res.json(result);

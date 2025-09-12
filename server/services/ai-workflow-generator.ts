@@ -3,7 +3,37 @@ import { storage } from "../storage";
 import { getDb } from "../db";
 
 // the newest OpenAI model is "gpt-5" which was released August 7, 2025. do not change this unless explicitly requested by the user
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+function getOpenAI() {
+  const apiKey = (process.env.OPENAI_API_KEY ?? '').trim();
+  if (!apiKey) {
+    throw new Error('OPENAI_API_KEY missing or empty');
+  }
+  
+  // Log fingerprint for debugging (first 6 + last 6 chars)
+  const fingerprint = apiKey.length > 12 ? 
+    apiKey.slice(0, 6) + '...' + apiKey.slice(-6) : 
+    'key-too-short';
+  console.log(`Using OpenAI API key fingerprint: ${fingerprint}`);
+  
+  return new OpenAI({ apiKey });
+}
+
+// Health check for OpenAI connection
+export async function testOpenAIConnection(): Promise<{ success: boolean; message: string }> {
+  try {
+    const openai = getOpenAI();
+    const models = await openai.models.list();
+    return { 
+      success: true, 
+      message: `Connected successfully. Available models: ${models.data.length}` 
+    };
+  } catch (error: any) {
+    return { 
+      success: false, 
+      message: `OpenAI connection failed: ${error.message}` 
+    };
+  }
+}
 
 export interface WorkflowRequest {
   description: string;
@@ -83,7 +113,8 @@ Consider:
 - Data validation requirements
 `;
 
-      const response = await openai.chat.completions.create({
+      console.log('AI analyze invoking getOpenAI');
+      const response = await getOpenAI().chat.completions.create({
         model: "gpt-5",
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
@@ -191,7 +222,8 @@ REQUIREMENTS:
 Generate a working workflow that can be imported directly into n8n.
 `;
 
-      const response = await openai.chat.completions.create({
+      console.log('AI analyze invoking getOpenAI');
+      const response = await getOpenAI().chat.completions.create({
         model: "gpt-5",
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
