@@ -30,10 +30,22 @@ export function seedSearchIndex() {
   tx();
 }
 
+export function checkAndSeedIfEmpty() {
+  const db = getDb();
+  const nodeCount = db.prepare('SELECT COUNT(*) as count FROM nodes').get()?.count || 0;
+  
+  if (nodeCount === 0) {
+    console.log('Database empty, seeding initial data...');
+    seedInitialData();
+  } else {
+    console.log(`Database already has ${nodeCount} nodes, skipping seed.`);
+  }
+}
+
 export function seedInitialData() {
   const db = getDb();
   
-  // Sample n8n nodes data
+  // Comprehensive n8n nodes data
   const sampleNodes = [
     { type: 'n8n-nodes-base.httpRequest', name: 'HTTP Request', category: 'core', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
     { type: 'n8n-nodes-base.slack', name: 'Slack', category: 'communication', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
@@ -41,6 +53,15 @@ export function seedInitialData() {
     { type: 'n8n-nodes-base.openAi', name: 'OpenAI', category: 'ai', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 1 },
     { type: 'n8n-nodes-base.webhook', name: 'Webhook', category: 'trigger', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
     { type: 'n8n-nodes-base.code', name: 'Code', category: 'development', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.googleSheets', name: 'Google Sheets', category: 'productivity', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.github', name: 'GitHub', category: 'development', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.postgres', name: 'PostgreSQL', category: 'database', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.mysql', name: 'MySQL', category: 'database', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.trello', name: 'Trello', category: 'productivity', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.notion', name: 'Notion', category: 'productivity', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.discord', name: 'Discord', category: 'communication', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.telegram', name: 'Telegram', category: 'communication', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 },
+    { type: 'n8n-nodes-base.redis', name: 'Redis', category: 'database', version: '1.0.0', source: 'n8n-nodes-base', is_ai_tool: 0 }
   ];
 
   const insertNode = db.prepare('INSERT OR IGNORE INTO nodes(type, name, category, version, source, is_ai_tool) VALUES (?, ?, ?, ?, ?, ?)');

@@ -4,16 +4,14 @@ import { readFileSync, existsSync, mkdirSync } from "fs";
 import { resolve } from "path";
 import { spawn } from "child_process";
 import { n8n } from "./services/n8n.js";
-import { getDb, initSchema, seedInitialData } from "./db/index.js";
+import { getDb, initSchema, checkAndSeedIfEmpty } from "./db/index.js";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
   // Initialize database on startup
   initSchema();
-  if (!existsSync(resolve(process.cwd(), 'data', 'n8n.db'))) {
-    mkdirSync(resolve(process.cwd(), 'data'), { recursive: true });
-    seedInitialData();
-  }
+  // Always check if database needs seeding (fixes empty database issue)
+  checkAndSeedIfEmpty();
 
   // API Routes
   app.get("/api/status", async (req, res) => {

@@ -1,7 +1,6 @@
 -- Nodes table: basic identity and categorization
 CREATE TABLE IF NOT EXISTS nodes (
-  id INTEGER PRIMARY KEY,
-  type TEXT NOT NULL,                  -- e.g. n8n-nodes-base.slack
+  type TEXT PRIMARY KEY,               -- e.g. n8n-nodes-base.slack
   name TEXT NOT NULL,                  -- "Slack"
   category TEXT,                       -- "communication", "trigger", "ai", ...
   version TEXT,

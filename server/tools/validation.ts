@@ -49,10 +49,10 @@ export const validate_node_operation: Tool = {
       SELECT schema_json
       FROM node_operations
       WHERE node_type = ? AND
-            (COALESCE(resource,'') = COALESCE(@resource,'') OR @resource IS NULL) AND
-            (COALESCE(operation,'') = COALESCE(@operation,'') OR @operation IS NULL)
+            (COALESCE(resource,'') = COALESCE(?,'') OR ? IS NULL) AND
+            (COALESCE(operation,'') = COALESCE(?,'') OR ? IS NULL)
       LIMIT 1
-    `).get({ resource: config.resource, operation: config.operation, 0: nodeType });
+    `).get(nodeType, config.resource, config.resource, config.operation, config.operation);
     const schema = op?.schema_json ? JSON.parse(op.schema_json) : null;
     const base = db.prepare('SELECT schema_json FROM node_properties WHERE node_type = ?').get(nodeType);
     const baseSchema = base ? JSON.parse(base.schema_json) : null;
