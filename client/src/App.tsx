@@ -10,6 +10,7 @@ import McpTools from "@/pages/mcp-tools";
 import Documentation from "@/pages/documentation";
 import Analytics from "@/pages/analytics";
 import AiAssistant from "@/pages/ai-assistant";
+import McpDashboard from "@/pages/mcp-dashboard";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -23,6 +24,7 @@ function Router() {
       <Route path="/documentation" component={Documentation} />
       <Route path="/analytics" component={Analytics} />
       <Route path="/ai-assistant" component={AiAssistant} />
+      <Route path="/mcp-dashboard" component={McpDashboard} />
       <Route component={NotFound} />
     </Switch>
   );
