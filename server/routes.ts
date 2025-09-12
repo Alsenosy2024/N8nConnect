@@ -249,7 +249,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // AI Workflow Generation Routes
+  // AI Automation Building with MCP - NEW MAIN METHOD
+  app.post('/api/ai/build', async (req, res) => {
+    try {
+      const { description } = req.body;
+      
+      if (!description || typeof description !== 'string') {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'Automation description is required' 
+        });
+      }
+
+      console.log('🤖 Building automation with MCP for:', description);
+      
+      const result = await aiWorkflowGenerator.buildAutomationWithMCP({
+        description,
+        userId: req.session?.userId || 'anonymous'
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      console.error('Error building automation with MCP:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to build automation'
+      });
+    }
+  });
+
+  // AI Workflow Generation Routes (Legacy - for analysis only)
   app.post('/api/ai/analyze', async (req, res) => {
     try {
       const request: WorkflowRequest = req.body;

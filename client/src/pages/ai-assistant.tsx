@@ -6,50 +6,26 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
-import { Bot, Sparkles, CheckCircle, AlertCircle, Zap, Send, FileText, Settings } from "lucide-react";
+import { Bot, Sparkles, CheckCircle, AlertCircle, Zap, Send, Loader } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
-interface WorkflowAnalysis {
-  summary: string;
-  requiredNodes: string[];
-  estimatedComplexity: 'simple' | 'medium' | 'complex';
-  suggestedTriggers: string[];
-  dataFlow: string[];
-  potentialIssues: string[];
-}
-
-interface GeneratedWorkflow {
-  name: string;
-  description: string;
-  nodes: any[];
-  connections: any;
-  settings: any;
-}
-
-interface ValidationResult {
-  isValid: boolean;
-  issues: string[];
-}
-
 export default function AiAssistant() {
   const [description, setDescription] = useState("");
-  const [currentAnalysis, setCurrentAnalysis] = useState<WorkflowAnalysis | null>(null);
-  const [currentWorkflow, setCurrentWorkflow] = useState<GeneratedWorkflow | null>(null);
-  const [currentValidation, setCurrentValidation] = useState<ValidationResult | null>(null);
-  const [step, setStep] = useState<'describe' | 'analyze' | 'generate' | 'deploy'>('describe');
+  const [builtWorkflow, setBuiltWorkflow] = useState<any | null>(null);
+  const [step, setStep] = useState<'describe' | 'building' | 'complete'>('describe');
   const { toast } = useToast();
 
-  // Test n8n connection
+  // Test OpenAI connection
   const { data: connectionStatus, isLoading: testingConnection } = useQuery({
     queryKey: ['/api/ai/test-connection'],
     refetchInterval: 30000,
   });
 
-  // Analyze workflow description
-  const analyzeMutation = useMutation({
+  // Build automation with MCP - NEW MAIN METHOD
+  const buildAutomationMutation = useMutation({
     mutationFn: async (request: { description: string }) => {
-      const response = await fetch('/api/ai/analyze', {
+      const response = await fetch('/api/ai/build', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -62,139 +38,47 @@ export default function AiAssistant() {
       return await response.json();
     },
     onSuccess: (data: any) => {
-      if (data.success && data.analysis) {
-        setCurrentAnalysis(data.analysis);
-        setStep('analyze');
-        toast({
-          title: "Analysis Complete",
-          description: "Your automation has been analyzed successfully.",
-        });
-      } else {
-        throw new Error(data.message || 'Analysis failed');
-      }
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Analysis Failed",
-        description: error.message || "Failed to analyze your automation request.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  // Generate workflow
-  const generateMutation = useMutation({
-    mutationFn: async ({ request, analysis }: { request: { description: string }, analysis: WorkflowAnalysis }) => {
-      const response = await fetch('/api/ai/generate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ request, analysis }),
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      return await response.json();
-    },
-    onSuccess: (data: any) => {
-      if (data.success && data.workflow) {
-        setCurrentWorkflow(data.workflow);
-        setCurrentValidation(data.validation);
-        setStep('generate');
-        toast({
-          title: "Workflow Generated",
-          description: "Your n8n workflow has been generated successfully.",
-        });
-      } else {
-        throw new Error(data.message || 'Workflow generation failed');
-      }
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Generation Failed",
-        description: error.message || "Failed to generate workflow.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  // Deploy workflow
-  const deployMutation = useMutation({
-    mutationFn: async (workflow: GeneratedWorkflow) => {
-      const response = await fetch('/api/ai/deploy', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ workflow }),
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      return await response.json();
-    },
-    onSuccess: (data: any) => {
-      if (data.success && data.workflowId) {
-        setStep('deploy');
+      if (data.success) {
+        setBuiltWorkflow(data);
+        setStep('complete');
         queryClient.invalidateQueries({ queryKey: ['/api/activity'] });
         toast({
-          title: "Workflow Deployed",
-          description: `Workflow "${data.workflow?.name || 'Generated workflow'}" has been created in your n8n account.`,
+          title: "🎉 Automation Built Successfully!",
+          description: `Your automation "${data.workflow?.name || 'Untitled'}" has been created in n8n using MCP protocol.`,
         });
       } else {
-        throw new Error(data.message || 'Deployment failed');
+        throw new Error(data.message || 'Automation building failed');
       }
     },
     onError: (error: any) => {
+      setStep('describe');
       toast({
-        title: "Deployment Failed",
-        description: error.message || "Failed to deploy workflow to n8n.",
+        title: "❌ Automation Building Failed",
+        description: error.message || "Failed to build your automation.",
         variant: "destructive",
       });
     },
   });
 
-  const handleAnalyze = () => {
+  // Helper functions
+  const handleBuildAutomation = () => {
     if (!description.trim()) {
       toast({
         title: "Description Required",
-        description: "Please describe the automation you want to create.",
+        description: "Please describe the automation you want to build.",
         variant: "destructive",
       });
       return;
     }
-    analyzeMutation.mutate({ description });
-  };
-
-  const handleGenerate = () => {
-    if (!currentAnalysis) return;
-    generateMutation.mutate({ 
-      request: { description }, 
-      analysis: currentAnalysis 
-    });
-  };
-
-  const handleDeploy = () => {
-    if (!currentWorkflow) return;
-    deployMutation.mutate(currentWorkflow);
+    
+    setStep('building');
+    buildAutomationMutation.mutate({ description });
   };
 
   const handleStartOver = () => {
     setDescription("");
-    setCurrentAnalysis(null);
-    setCurrentWorkflow(null);
-    setCurrentValidation(null);
+    setBuiltWorkflow(null);
     setStep('describe');
-  };
-
-  const getComplexityColor = (complexity: string) => {
-    switch (complexity) {
-      case 'simple': return 'bg-green-100 text-green-800 border-green-200';
-      case 'medium': return 'bg-yellow-100 text-yellow-800 border-yellow-200';
-      case 'complex': return 'bg-red-100 text-red-800 border-red-200';
-      default: return 'bg-gray-100 text-gray-800 border-gray-200';
-    }
   };
 
   return (
@@ -210,7 +94,7 @@ export default function AiAssistant() {
                 AI Workflow Assistant
               </h2>
               <p className="text-muted-foreground" data-testid="header-subtitle">
-                Describe your automation and I'll create the n8n workflow for you
+                Describe your automation and I'll build it directly in your n8n instance using MCP
               </p>
             </div>
             
@@ -221,294 +105,189 @@ export default function AiAssistant() {
               ) : (connectionStatus as any)?.success ? (
                 <Badge variant="outline" className="bg-green-100 text-green-800 border-green-200">
                   <CheckCircle className="h-3 w-3 mr-1" />
-                  n8n Connected
+                  AI Ready ({(connectionStatus as any)?.message?.match(/\d+/)?.[0] || 0} models)
                 </Badge>
               ) : (
                 <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200">
                   <AlertCircle className="h-3 w-3 mr-1" />
-                  n8n Disconnected
+                  AI Offline
                 </Badge>
               )}
             </div>
           </div>
         </header>
 
-        <div className="flex-1 overflow-auto p-6" data-testid="ai-assistant-content">
-          
-          {/* Step 1: Describe Automation */}
-          <Card className="mb-6" data-testid="card-describe">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                  step === 'describe' ? 'bg-primary text-primary-foreground' : 
-                  ['analyze', 'generate', 'deploy'].includes(step) ? 'bg-green-600 text-white' : 'bg-muted'
-                }`}>
-                  1
-                </div>
-                Describe Your Automation
-              </CardTitle>
-              <CardDescription>
-                Tell me what you want to automate. Be as detailed as possible about the process, triggers, and desired outcomes.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <Textarea
-                placeholder="Example: I want to automatically send a Slack message to my team channel whenever a new order is received in my Shopify store. The message should include the customer name, order total, and order items..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="min-h-32"
-                disabled={step !== 'describe'}
-                data-testid="textarea-description"
-              />
-              
-              <div className="flex gap-2">
-                <Button 
-                  onClick={handleAnalyze}
-                  disabled={!description.trim() || analyzeMutation.isPending || !(connectionStatus as any)?.success}
-                  className="flex items-center gap-2"
-                  data-testid="button-analyze"
-                >
-                  {analyzeMutation.isPending ? (
-                    <>
-                      <Sparkles className="h-4 w-4 animate-spin" />
-                      Analyzing...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4" />
-                      Analyze Automation
-                    </>
-                  )}
-                </Button>
-                
-                {step !== 'describe' && (
-                  <Button variant="outline" onClick={handleStartOver} data-testid="button-start-over">
-                    Start Over
-                  </Button>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Step 2: Analysis Results */}
-          {currentAnalysis && (
-            <Card className="mb-6" data-testid="card-analysis">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                    step === 'analyze' ? 'bg-primary text-primary-foreground' : 
-                    ['generate', 'deploy'].includes(step) ? 'bg-green-600 text-white' : 'bg-muted'
-                  }`}>
-                    2
-                  </div>
-                  Analysis Results
-                </CardTitle>
-                <CardDescription>
-                  Here's what I understand about your automation requirements.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div>
-                  <h4 className="font-medium mb-2">Summary</h4>
-                  <p className="text-sm text-muted-foreground leading-relaxed">{currentAnalysis.summary}</p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div>
-                    <h4 className="font-medium mb-2">Required Nodes</h4>
-                    <div className="flex flex-wrap gap-2">
-                      {currentAnalysis.requiredNodes.map((node, index) => (
-                        <Badge key={index} variant="outline" className="text-xs">
-                          {node}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <h4 className="font-medium mb-2">Complexity</h4>
-                    <Badge 
-                      variant="outline" 
-                      className={getComplexityColor(currentAnalysis.estimatedComplexity)}
-                      data-testid="badge-complexity"
+        <div className="flex-1 overflow-auto p-6">
+          <div className="max-w-4xl mx-auto space-y-6">
+            
+            {/* Describe Step */}
+            {step === 'describe' && (
+              <Card data-testid="describe-step">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Sparkles className="h-5 w-5 text-primary" />
+                    Describe Your Automation
+                  </CardTitle>
+                  <CardDescription>
+                    Tell me what automation you want to create and I'll build it for you using MCP protocol
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <Textarea
+                    data-testid="input-description"
+                    placeholder="Example: Send a Slack notification when a new email arrives in Gmail..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="min-h-32"
+                  />
+                  
+                  <div className="flex gap-2">
+                    <Button 
+                      data-testid="button-build-automation"
+                      onClick={handleBuildAutomation}
+                      disabled={!description.trim() || !(connectionStatus as any)?.success}
+                      className="flex items-center gap-2"
                     >
-                      {currentAnalysis.estimatedComplexity.charAt(0).toUpperCase() + currentAnalysis.estimatedComplexity.slice(1)}
-                    </Badge>
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="font-medium mb-2">Suggested Triggers</h4>
-                  <div className="space-y-1">
-                    {currentAnalysis.suggestedTriggers.map((trigger, index) => (
-                      <div key={index} className="text-sm text-muted-foreground flex items-center gap-2">
-                        <Zap className="h-3 w-3" />
-                        {trigger}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {currentAnalysis.potentialIssues.length > 0 && (
-                  <div>
-                    <h4 className="font-medium mb-2 text-amber-600">Potential Issues</h4>
-                    <div className="space-y-1">
-                      {currentAnalysis.potentialIssues.map((issue, index) => (
-                        <div key={index} className="text-sm text-amber-600 flex items-center gap-2">
-                          <AlertCircle className="h-3 w-3" />
-                          {issue}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <Button 
-                  onClick={handleGenerate}
-                  disabled={generateMutation.isPending}
-                  className="flex items-center gap-2"
-                  data-testid="button-generate"
-                >
-                  {generateMutation.isPending ? (
-                    <>
-                      <Settings className="h-4 w-4 animate-spin" />
-                      Generating Workflow...
-                    </>
-                  ) : (
-                    <>
-                      <FileText className="h-4 w-4" />
-                      Generate n8n Workflow
-                    </>
-                  )}
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Step 3: Generated Workflow */}
-          {currentWorkflow && currentValidation && (
-            <Card className="mb-6" data-testid="card-workflow">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
-                    step === 'generate' ? 'bg-primary text-primary-foreground' : 
-                    step === 'deploy' ? 'bg-green-600 text-white' : 'bg-muted'
-                  }`}>
-                    3
-                  </div>
-                  Generated Workflow
-                </CardTitle>
-                <CardDescription>
-                  Your n8n workflow is ready for deployment.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div>
-                  <h4 className="font-medium mb-2">Workflow Details</h4>
-                  <div className="bg-muted/50 p-4 rounded-lg space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">Name:</span>
-                      <span className="text-sm">{currentWorkflow.name}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">Nodes:</span>
-                      <span className="text-sm">{currentWorkflow.nodes.length}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">Description:</span>
-                      <span className="text-sm text-right max-w-64">{currentWorkflow.description}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="font-medium mb-2">Validation Results</h4>
-                  <div className="flex items-center gap-2 mb-2">
-                    {currentValidation.isValid ? (
-                      <Badge variant="outline" className="bg-green-100 text-green-800 border-green-200">
-                        <CheckCircle className="h-3 w-3 mr-1" />
-                        Valid Workflow
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="bg-red-100 text-red-800 border-red-200">
-                        <AlertCircle className="h-3 w-3 mr-1" />
-                        Issues Found
-                      </Badge>
-                    )}
+                      <Zap className="h-4 w-4" />
+                      Build Automation with MCP
+                    </Button>
                   </div>
                   
-                  {currentValidation.issues.length > 0 && (
-                    <div className="space-y-1">
-                      {currentValidation.issues.map((issue, index) => (
-                        <div key={index} className="text-sm text-red-600 flex items-center gap-2">
-                          <AlertCircle className="h-3 w-3" />
-                          {issue}
-                        </div>
-                      ))}
+                  {!(connectionStatus as any)?.success && (
+                    <div className="text-sm text-muted-foreground bg-yellow-50 p-3 rounded-md border border-yellow-200">
+                      <AlertCircle className="h-4 w-4 inline mr-2" />
+                      AI service is not available. Please check the connection.
                     </div>
                   )}
-                </div>
-
-                <Button 
-                  onClick={handleDeploy}
-                  disabled={!currentValidation.isValid || deployMutation.isPending || !(connectionStatus as any)?.success}
-                  className="flex items-center gap-2"
-                  data-testid="button-deploy"
-                >
-                  {deployMutation.isPending ? (
-                    <>
-                      <Send className="h-4 w-4 animate-spin" />
-                      Deploying to n8n...
-                    </>
-                  ) : (
-                    <>
+                </CardContent>
+              </Card>
+            )}
+            
+            {/* Building Step */}
+            {step === 'building' && (
+              <Card data-testid="building-step">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Loader className="h-5 w-5 text-primary animate-spin" />
+                    Building Your Automation...
+                  </CardTitle>
+                  <CardDescription>
+                    AI is analyzing your request and creating the workflow using MCP protocol
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2 text-sm">
+                      <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                      Analyzing automation requirements...
+                    </div>
+                    <div className="flex items-center gap-2 text-sm">
+                      <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                      Generating n8n workflow...
+                    </div>
+                    <div className="flex items-center gap-2 text-sm">
+                      <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></div>
+                      Creating workflow in n8n via MCP...
+                    </div>
+                  </div>
+                  
+                  <div className="mt-4 p-3 bg-blue-50 rounded-md border border-blue-200">
+                    <p className="text-sm text-blue-800">
+                      <strong>Request:</strong> {description}
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            
+            {/* Complete Step */}
+            {step === 'complete' && builtWorkflow && (
+              <Card data-testid="complete-step">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-green-700">
+                    <CheckCircle className="h-5 w-5" />
+                    Automation Built Successfully!
+                  </CardTitle>
+                  <CardDescription>
+                    Your automation has been created and deployed to your n8n instance
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid gap-4">
+                    <div className="p-4 bg-green-50 border border-green-200 rounded-md">
+                      <h4 className="font-semibold text-green-800">
+                        🎉 {builtWorkflow.workflow?.name || 'Automation Created'}
+                      </h4>
+                      <p className="text-sm text-green-700 mt-1">
+                        {builtWorkflow.message}
+                      </p>
+                      {builtWorkflow.workflowId && (
+                        <p className="text-xs text-green-600 mt-2">
+                          Workflow ID: {builtWorkflow.workflowId}
+                        </p>
+                      )}
+                    </div>
+                    
+                    <div className="p-3 bg-blue-50 rounded-md border border-blue-200">
+                      <p className="text-sm text-blue-800">
+                        <strong>Original Request:</strong> {description}
+                      </p>
+                    </div>
+                  </div>
+                  
+                  <Separator />
+                  
+                  <div className="flex gap-2">
+                    <Button 
+                      data-testid="button-start-over"
+                      variant="outline" 
+                      onClick={handleStartOver}
+                    >
+                      Build Another Automation
+                    </Button>
+                    
+                    <Button 
+                      data-testid="button-view-n8n"
+                      onClick={() => window.open('https://alsenosy.app.n8n.cloud', '_blank')}
+                      className="flex items-center gap-2"
+                    >
                       <Send className="h-4 w-4" />
-                      Deploy to n8n
-                    </>
-                  )}
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Step 4: Deployment Success */}
-          {step === 'deploy' && (
-            <Card data-testid="card-deployed">
+                      View in n8n
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            
+            {/* How it Works */}
+            <Card data-testid="how-it-works">
               <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded-full bg-green-600 text-white flex items-center justify-center text-xs font-bold">
-                    ✓
-                  </div>
-                  Workflow Deployed Successfully!
-                </CardTitle>
-                <CardDescription>
-                  Your automation is now available in your n8n account.
-                </CardDescription>
+                <CardTitle className="text-lg">How MCP-Based Automation Works</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="bg-green-50 border border-green-200 p-4 rounded-lg">
-                  <div className="flex items-center gap-2 mb-2">
-                    <CheckCircle className="h-5 w-5 text-green-600" />
-                    <span className="font-medium text-green-800">Deployment Complete</span>
+              <CardContent>
+                <div className="grid gap-3 text-sm">
+                  <div className="flex items-start gap-2">
+                    <div className="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center text-xs font-semibold">1</div>
+                    <div>
+                      <strong>AI Analysis:</strong> Analyzes your description and determines required n8n nodes
+                    </div>
                   </div>
-                  <p className="text-sm text-green-700">
-                    Your workflow "{currentWorkflow?.name}" has been created in your n8n account. 
-                    You can now activate it and start automating your processes.
-                  </p>
-                </div>
-
-                <div className="flex gap-2">
-                  <Button onClick={handleStartOver} data-testid="button-create-another">
-                    Create Another Workflow
-                  </Button>
-                  <Button variant="outline" onClick={() => window.open((connectionStatus as any)?.n8nUrl || 'https://alsenosy.app.n8n.cloud', '_blank')} data-testid="button-open-n8n">
-                    Open n8n Dashboard
-                  </Button>
+                  <div className="flex items-start gap-2">
+                    <div className="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center text-xs font-semibold">2</div>
+                    <div>
+                      <strong>Workflow Generation:</strong> Creates a complete n8n workflow with proper configurations
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <div className="w-6 h-6 bg-primary/10 rounded-full flex items-center justify-center text-xs font-semibold">3</div>
+                    <div>
+                      <strong>MCP Deployment:</strong> Uses Model Context Protocol to create the workflow directly in your n8n instance
+                    </div>
+                  </div>
                 </div>
               </CardContent>
             </Card>
-          )}
-
+          </div>
         </div>
       </main>
     </div>

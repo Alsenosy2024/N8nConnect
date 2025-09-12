@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { storage } from "../storage";
 import { getDb } from "../db";
+import { n8n_create_workflow } from "../tools/management";
 
 // the newest OpenAI model is "gpt-5" which was released August 7, 2025. do not change this unless explicitly requested by the user
 function getOpenAI() {
@@ -79,6 +80,80 @@ export interface WorkflowSettings {
 }
 
 export class AIWorkflowGenerator {
+  // Build automation using MCP tools - this is the new main method
+  async buildAutomationWithMCP(request: WorkflowRequest): Promise<{ success: boolean; workflowId?: string; message: string; workflow?: any }> {
+    try {
+      console.log('🤖 AI Assistant starting automation build using MCP...');
+      
+      // Step 1: Analyze the request
+      const analysis = await this.analyzeWorkflowRequest(request);
+      console.log('✅ Analysis complete:', analysis.summary);
+      
+      // Step 2: Generate the workflow
+      const workflow = await this.generateWorkflow(request, analysis);
+      console.log('✅ Workflow generated:', workflow.name);
+      
+      // Step 3: Validate the workflow
+      const validation = await this.validateWorkflow(workflow);
+      if (!validation.isValid) {
+        return {
+          success: false,
+          message: `Workflow validation failed: ${validation.issues.join(', ')}`
+        };
+      }
+      console.log('✅ Workflow validated');
+      
+      // Step 4: Use MCP tool to create workflow in n8n
+      console.log('🔧 Using MCP tool to create workflow in n8n...');
+      const mcpResult = await n8n_create_workflow.handler({ 
+        workflow: {
+          name: workflow.name,
+          nodes: workflow.nodes,
+          connections: workflow.connections,
+          settings: workflow.settings,
+          active: false // Start inactive for safety
+        }
+      });
+      
+      // Parse MCP response
+      const mcpResponse = JSON.parse(mcpResult.content[0].text || '{}');
+      
+      if (mcpResponse.success) {
+        // Log activity
+        await storage.logActivity({
+          action: 'AI automation built via MCP',
+          description: `AI assistant built automation "${workflow.name}" using MCP protocol`,
+          timestamp: new Date().toISOString(),
+          status: 'success'
+        });
+        
+        console.log('🎉 Automation successfully built in n8n via MCP!');
+        
+        return {
+          success: true,
+          workflowId: mcpResponse.workflowId,
+          message: `✅ Automation "${workflow.name}" successfully built and deployed to n8n!`,
+          workflow: {
+            ...workflow,
+            id: mcpResponse.workflowId
+          }
+        };
+      } else {
+        return {
+          success: false,
+          message: `Failed to create workflow via MCP: ${mcpResponse.message || 'Unknown error'}`
+        };
+      }
+      
+    } catch (error: any) {
+      console.error('❌ Error building automation with MCP:', error);
+      return {
+        success: false,
+        message: `Failed to build automation: ${error.message}`
+      };
+    }
+  }
+
   async analyzeWorkflowRequest(request: WorkflowRequest): Promise<WorkflowAnalysis> {
     try {
       // Get available nodes from SQLite database for context
