@@ -922,7 +922,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/mcp/sessions/:id/canvas', async (req, res) => {
     try {
       const { id } = req.params;
-      const { name, layout } = req.body;
+      const { name, layout, viewSettings, isDefault } = req.body;
       
       if (!name || typeof name !== 'string') {
         return res.status(400).json({
@@ -942,9 +942,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sessionId: id,
         name,
         layout,
+        viewSettings: viewSettings || '{}',
+        isDefault: isDefault ? 1 : 0,
         createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        ...req.body
+        updatedAt: new Date().toISOString()
       };
       
       const createdLayout = await storage.createMcpCanvasLayout(layoutData);
@@ -954,6 +955,52 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({
         success: false,
         message: error.message || 'Failed to create canvas layout'
+      });
+    }
+  });
+
+  // Update canvas layout
+  app.put('/api/mcp/canvas/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { name, layout, viewSettings } = req.body;
+      
+      // Validate required fields
+      if (name && typeof name !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Name must be a string'
+        });
+      }
+      
+      if (layout && typeof layout !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Layout must be a string'
+        });
+      }
+      
+      // Add updated timestamp
+      const updateData = {
+        ...req.body,
+        updatedAt: new Date().toISOString()
+      };
+      
+      const updatedLayout = await storage.updateMcpCanvasLayout(id, updateData);
+      
+      if (!updatedLayout) {
+        return res.status(404).json({
+          success: false,
+          message: 'Canvas layout not found'
+        });
+      }
+      
+      res.json({ success: true, layout: updatedLayout });
+    } catch (error: any) {
+      console.error('Error updating canvas layout:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to update canvas layout'
       });
     }
   });

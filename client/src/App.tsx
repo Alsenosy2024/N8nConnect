@@ -11,6 +11,7 @@ import Documentation from "@/pages/documentation";
 import Analytics from "@/pages/analytics";
 import AiAssistant from "@/pages/ai-assistant";
 import McpDashboard from "@/pages/mcp-dashboard";
+import CanvasView from "@/pages/canvas-view";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -25,6 +26,7 @@ function Router() {
       <Route path="/analytics" component={Analytics} />
       <Route path="/ai-assistant" component={AiAssistant} />
       <Route path="/mcp-dashboard" component={McpDashboard} />
+      <Route path="/canvas" component={CanvasView} />
       <Route component={NotFound} />
     </Switch>
   );
