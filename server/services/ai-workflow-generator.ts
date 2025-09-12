@@ -367,63 +367,77 @@ Consider:
         }
       }
 
-      const prompt = `
-You are an expert n8n workflow builder. Create a complete, functional n8n workflow based on this analysis.
-
-ORIGINAL REQUEST: "${request.description}"
-ANALYSIS SUMMARY: "${analysis.summary}"
-COMPLEXITY: ${analysis.estimatedComplexity}
-REQUIRED NODES: ${analysis.requiredNodes.join(', ')}
-
-DETAILED NODE INFORMATION:
-${JSON.stringify(nodeDetails, null, 2)}
-
-Create a complete n8n workflow in JSON format with this structure:
-{
-  "name": "Descriptive workflow name",
-  "description": "What this workflow does",
+      // Create a working example-based prompt
+      const exampleWorkflow = `{
+  "name": "Gmail AI Analysis Workflow",
+  "description": "Analyzes Gmail messages using AI and processes responses",
   "nodes": [
     {
-      "id": "unique-id",
-      "name": "Human readable name",
-      "type": "n8n-node-type",
+      "id": "1",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.webhook",
       "typeVersion": 1,
-      "position": [x, y],
+      "position": [240, 300],
       "parameters": {
-        // Node-specific configuration
+        "httpMethod": "POST",
+        "path": "gmail-trigger"
+      }
+    },
+    {
+      "id": "2", 
+      "name": "Gmail Reader",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 1,
+      "position": [460, 300],
+      "parameters": {
+        "operation": "getAll"
+      }
+    },
+    {
+      "id": "3",
+      "name": "AI Analysis", 
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "parameters": {
+        "operation": "chat"
       }
     }
   ],
   "connections": {
-    "Node1": {
-      "main": [
-        [
-          {
-            "node": "Node2",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
+    "Gmail Trigger": {
+      "main": [[{
+        "node": "Gmail Reader",
+        "type": "main", 
+        "index": 0
+      }]]
+    },
+    "Gmail Reader": {
+      "main": [[{
+        "node": "AI Analysis",
+        "type": "main",
+        "index": 0
+      }]]
     }
   },
-  "settings": {
-    "executionOrder": "v1",
-    "saveManualExecutions": true,
-    "callerPolicy": "workflowsFromSameOwner"
-  }
-}
+  "settings": {}
+}`;
 
-REQUIREMENTS:
-1. Include proper trigger node based on the automation type
-2. Use realistic node configurations with proper parameters
-3. Ensure logical flow between nodes
-4. Position nodes in a readable layout (start at [240, 300], space by 220 horizontally)
-5. Include error handling where appropriate
-6. Use actual n8n node types that exist
-7. Keep the workflow focused and efficient
+      const prompt = `
+TASK: Create an n8n workflow for: "${request.description}"
 
-Generate a working workflow that can be imported directly into n8n.
+COPY THIS EXACT STRUCTURE but adapt the names and parameters for the request:
+${exampleWorkflow}
+
+RULES:
+1. Use ONLY these node types: n8n-nodes-base.webhook, n8n-nodes-base.gmail, n8n-nodes-base.openAi, n8n-nodes-base.httpRequest, n8n-nodes-base.code
+2. Always start with "n8n-nodes-base.webhook" as the first node
+3. Use simple numeric IDs: "1", "2", "3", etc.
+4. Position nodes at [240,300], [460,300], [680,300], etc. (spacing by 220)
+5. Keep parameters minimal - only include the required ones
+6. Copy the exact connection structure but update node names
+
+Adapt the example above for this specific request and return ONLY the JSON workflow.
 `;
 
       console.log('🔧 generate:start - Beginning workflow generation...');
@@ -492,13 +506,20 @@ Generate a working workflow that can be imported directly into n8n.
         }
       }
 
-      // Check for trigger node
-      const hasTrigger = workflow.nodes?.some(node => 
-        node.type.includes('trigger') || 
-        node.type.includes('webhook') ||
-        node.type.includes('cron') ||
-        node.type.includes('manual')
-      );
+      // Check for trigger node with debug logging
+      console.log('🔍 VALIDATION DEBUG: Checking nodes for trigger...');
+      console.log('🔍 VALIDATION DEBUG: Nodes:', JSON.stringify(workflow.nodes, null, 2));
+      
+      const hasTrigger = workflow.nodes?.some(node => {
+        const isTrigger = node.type.includes('trigger') || 
+                         node.type.includes('webhook') ||
+                         node.type.includes('cron') ||
+                         node.type.includes('manual');
+        console.log(`🔍 VALIDATION DEBUG: Node ${node.name} (${node.type}) is trigger? ${isTrigger}`);
+        return isTrigger;
+      });
+
+      console.log('🔍 VALIDATION DEBUG: Has trigger?', hasTrigger);
 
       if (!hasTrigger) {
         issues.push("Workflow should have a trigger node to start execution");
