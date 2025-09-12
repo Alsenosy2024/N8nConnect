@@ -288,8 +288,9 @@ export default function CanvasView() {
         });
         
         // Update currentLayout.id with the newly created layout ID
-        if (response.layout?.id) {
-          setCurrentLayout(prev => ({ ...prev, id: response.layout.id }));
+        const responseData = await response.json();
+        if (responseData.layout?.id) {
+          setCurrentLayout(prev => ({ ...prev, id: responseData.layout.id }));
         }
         
         return response;
