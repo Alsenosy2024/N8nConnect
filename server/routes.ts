@@ -5,6 +5,9 @@ import { resolve } from "path";
 import { spawn } from "child_process";
 import { n8n } from "./services/n8n.js";
 import { getDb, initSchema, checkAndSeedIfEmpty } from "./db/index.js";
+import { webSocketService } from "./services/websocket.js";
+import { executionMonitor } from "./services/execution-monitor.js";
+import { storage } from "./storage.js";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
@@ -17,7 +20,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/status", async (req, res) => {
     try {
       const db = getDb();
-      const nodeCount = db.prepare('SELECT COUNT(*) AS count FROM nodes').get().count;
+      const nodeCount = (db.prepare('SELECT COUNT(*) AS count FROM nodes').get() as { count: number }).count;
       const toolCount = 12; // Based on available MCP tools
       
       let n8nStatus = 'disconnected';
@@ -127,37 +130,126 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.get("/api/activity", async (req, res) => {
-    // Sample activity data
-    const activities = [
-      {
-        id: '1',
-        action: 'Node search: "slack webhook"',
-        description: 'Search performed via Claude Desktop',
-        source: 'claude',
-        timestamp: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
-        status: 'success'
-      },
-      {
-        id: '2', 
-        action: 'Workflow validation completed',
-        description: 'Validation performed via HTTP API',
-        source: 'http',
-        timestamp: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-        status: 'success'
-      },
-      {
-        id: '3',
-        action: 'Database sync: 347 nodes updated',
-        description: 'System performed node metadata sync',
-        source: 'system',
-        timestamp: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-        status: 'success'
+    try {
+      const { limit = 50 } = req.query;
+      const activities = await storage.getRecentActivities(Number(limit));
+      res.json({ activities });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get activities' });
+    }
+  });
+
+  // Workflow Execution Monitoring Routes
+  app.get("/api/executions", async (req, res) => {
+    try {
+      const { workflowId, limit = 50 } = req.query;
+      const executions = await storage.listWorkflowExecutions(
+        workflowId as string, 
+        Number(limit)
+      );
+      res.json({ executions, count: executions.length });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get executions' });
+    }
+  });
+
+  app.get("/api/executions/:id", async (req, res) => {
+    try {
+      const execution = await storage.getWorkflowExecution(req.params.id);
+      if (!execution) {
+        return res.status(404).json({ error: 'Execution not found' });
       }
-    ];
-    
-    res.json({ activities });
+      
+      const nodeExecutions = await storage.getNodeExecutionsByWorkflowExecution(execution.id);
+      res.json({ execution, nodeExecutions });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get execution details' });
+    }
+  });
+
+  app.get("/api/executions/stats/:period", async (req, res) => {
+    try {
+      const { period } = req.params;
+      const { workflowId } = req.query;
+      
+      if (!['hour', 'day', 'week', 'month'].includes(period)) {
+        return res.status(400).json({ error: 'Invalid period. Use: hour, day, week, month' });
+      }
+      
+      const stats = await executionMonitor.getExecutionStats(workflowId as string, period);
+      res.json(stats);
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get execution stats' });
+    }
+  });
+
+  app.get("/api/workflows/metrics/:workflowId", async (req, res) => {
+    try {
+      const { workflowId } = req.params;
+      const { days = 30 } = req.query;
+      
+      const metrics = await storage.getWorkflowMetricsHistory(workflowId, Number(days));
+      res.json({ metrics, count: metrics.length });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get workflow metrics' });
+    }
+  });
+
+  // Execution Monitoring Control Routes
+  app.post("/api/monitoring/start", async (req, res) => {
+    try {
+      if (executionMonitor.isMonitoring()) {
+        return res.json({ message: 'Monitoring already running', status: 'running' });
+      }
+      
+      await executionMonitor.startMonitoring();
+      res.json({ message: 'Execution monitoring started', status: 'running' });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to start monitoring' });
+    }
+  });
+
+  app.post("/api/monitoring/stop", async (req, res) => {
+    try {
+      await executionMonitor.stopMonitoring();
+      res.json({ message: 'Execution monitoring stopped', status: 'stopped' });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to stop monitoring' });
+    }
+  });
+
+  app.get("/api/monitoring/status", async (req, res) => {
+    try {
+      const isRunning = executionMonitor.isMonitoring();
+      const connectedClients = webSocketService.getConnectedClientsCount();
+      
+      res.json({
+        monitoring: isRunning ? 'running' : 'stopped',
+        connectedClients,
+        uptime: process.uptime(),
+        lastUpdate: new Date().toISOString()
+      });
+    } catch (error) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get monitoring status' });
+    }
   });
 
   const httpServer = createServer(app);
+  
+  // Initialize WebSocket service for real-time monitoring
+  webSocketService.initialize(httpServer);
+  
+  // Start execution monitoring automatically if n8n is configured
+  if (process.env.N8N_API_URL && process.env.N8N_API_KEY) {
+    setTimeout(async () => {
+      try {
+        await executionMonitor.startMonitoring();
+        console.log('Real-time workflow execution monitoring started');
+      } catch (error) {
+        console.error('Failed to start execution monitoring:', error);
+      }
+    }, 2000); // Start after 2 seconds to allow server initialization
+  }
+  
   return httpServer;
 }

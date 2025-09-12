@@ -15,7 +15,7 @@ export async function n8nFetch(path: string, init?: RequestInit) {
     'X-N8N-API-KEY': apiKey,
     ...(init?.headers ?? {}),
   };
-  const res = await request(url, { method: init?.method ?? 'GET', headers, body: init?.body as any });
+  const res = await request(url, { method: init?.method ?? 'GET', headers, body: init?.body });
   if (res.statusCode >= 400) {
     const text = await res.body.text();
     throw new Error(`n8n API ${res.statusCode}: ${text}`);
@@ -25,18 +25,18 @@ export async function n8nFetch(path: string, init?: RequestInit) {
 }
 
 export const n8n = {
-  createWorkflow: (wf: any) => n8nFetch('/rest/workflows', { method: 'POST', body: JSON.stringify(wf) }),
-  getWorkflow: (id: string) => n8nFetch(`/rest/workflows/${id}`),
-  updateWorkflow: (id: string, wf: any) => n8nFetch(`/rest/workflows/${id}`, { method: 'PATCH', body: JSON.stringify(wf) }),
-  listWorkflows: (query = '') => n8nFetch(`/rest/workflows${query}`),
-  validateWorkflow: (id: string) => n8nFetch(`/rest/workflows/${id}/validate`),
-  triggerWebhook: (path: string, payload?: any) => n8nFetch(path, { method: 'POST', body: JSON.stringify(payload ?? {}) }),
-  listExecutions: (query = '') => n8nFetch(`/rest/executions${query}`),
-  getExecution: (id: string) => n8nFetch(`/rest/executions/${id}`),
-  deleteExecution: (id: string) => n8nFetch(`/rest/executions/${id}`, { method: 'DELETE' }),
+  createWorkflow: (wf: Record<string, unknown>) => n8nFetch('/api/v1/workflows', { method: 'POST', body: JSON.stringify(wf) }),
+  getWorkflow: (id: string) => n8nFetch(`/api/v1/workflows/${id}`),
+  updateWorkflow: (id: string, wf: Record<string, unknown>) => n8nFetch(`/api/v1/workflows/${id}`, { method: 'PUT', body: JSON.stringify(wf) }),
+  listWorkflows: (query = '') => n8nFetch(`/api/v1/workflows${query}`),
+  validateWorkflow: (id: string) => n8nFetch(`/api/v1/workflows/${id}/validate`),
+  triggerWebhook: (path: string, payload?: Record<string, unknown>) => n8nFetch(path, { method: 'POST', body: JSON.stringify(payload ?? {}) }),
+  listExecutions: (query = '') => n8nFetch(`/api/v1/executions${query}`),
+  getExecution: (id: string) => n8nFetch(`/api/v1/executions/${id}`),
+  deleteExecution: (id: string) => n8nFetch(`/api/v1/executions/${id}`, { method: 'DELETE' }),
   testConnection: async () => {
     try {
-      await n8nFetch('/rest/workflows?limit=1');
+      await n8nFetch('/api/v1/workflows?limit=1');
       return { success: true, message: 'Connection successful' };
     } catch (error) {
       return { success: false, message: error instanceof Error ? error.message : 'Unknown error' };

@@ -6,14 +6,17 @@ import ServerEndpoints from "@/components/dashboard/server-endpoints";
 import McpTools from "@/components/dashboard/mcp-tools";
 import RecentActivity from "@/components/dashboard/recent-activity";
 import SystemInfo from "@/components/dashboard/system-info";
+import ExecutionMonitor from "@/components/dashboard/execution-monitor";
+import RecentExecutions from "@/components/dashboard/recent-executions";
+import type { StatusResponse, ActivitiesResponse } from "@/types/api";
 
 export default function Dashboard() {
-  const { data: status, isLoading } = useQuery({
+  const { data: status, isLoading } = useQuery<StatusResponse>({
     queryKey: ['/api/status'],
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
-  const { data: activities } = useQuery({
+  const { data: activities } = useQuery<ActivitiesResponse>({
     queryKey: ['/api/activity'],
     refetchInterval: 60000, // Refresh every minute
   });
@@ -59,7 +62,13 @@ export default function Dashboard() {
         <div className="flex-1 overflow-auto p-6" data-testid="dashboard-content">
           <StatusCards status={status} />
           
+          {/* Execution Monitoring Section */}
+          <div className="mt-6">
+            <ExecutionMonitor />
+          </div>
+          
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+            <RecentExecutions />
             <ConnectionConfig status={status} />
             <ServerEndpoints />
             <McpTools />
