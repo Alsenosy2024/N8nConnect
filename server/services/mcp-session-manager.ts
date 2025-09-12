@@ -136,6 +136,10 @@ export class McpSessionManager {
       startedAt: new Date().toISOString(),
       input: input ? JSON.stringify(input) : step.input
     });
+    
+    if (!updatedStep) {
+      throw new Error(`Failed to update timeline step '${stepName}' for session ${sessionId}`);
+    }
 
     // Update session current step
     const stepNumber = MCP_AUTOMATION_STEPS.findIndex(s => s.name === stepName) + 1;
@@ -186,6 +190,10 @@ export class McpSessionManager {
       output: JSON.stringify(output),
       notes: notes || step.notes
     });
+    
+    if (!updatedStep) {
+      throw new Error(`Failed to update timeline step '${stepName}' for session ${sessionId}`);
+    }
 
     // Create completion note with insights
     await this.createNote(sessionId, {
@@ -239,6 +247,10 @@ export class McpSessionManager {
       duration,
       error
     });
+    
+    if (!updatedStep) {
+      throw new Error(`Failed to update timeline step '${stepName}' for session ${sessionId}`);
+    }
 
     // Update session status
     await this.storage.updateMcpSession(sessionId, { status: 'failed' });
@@ -288,6 +300,10 @@ export class McpSessionManager {
       workflowId,
       workflowName
     });
+
+    if (!updatedSession) {
+      throw new Error(`Failed to complete session ${sessionId}`);
+    }
 
     // Create final success note
     await this.createNote(sessionId, {
@@ -388,6 +404,10 @@ export class McpSessionManager {
       this.storage.getMcpNotes(sessionId)
     ]);
 
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
+
     return { session, timeline, notes };
   }
 
@@ -411,6 +431,10 @@ export class McpSessionManager {
   }> {
     const session = await this.storage.getMcpSession(sessionId);
     const timeline = await this.storage.getMcpTimelineSteps(sessionId);
+
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
 
     const completedSteps = timeline.filter((s: McpTimelineStep) => s.status === 'completed').length;
     const failedSteps = timeline.filter((s: McpTimelineStep) => s.status === 'failed').length;
