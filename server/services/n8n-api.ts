@@ -71,7 +71,7 @@ export class N8nApiService {
         name: workflow.name,
         nodes: workflow.nodes,
         connections: workflow.connections,
-        active: workflow.active || false,
+        // NOTE: 'active' field is read-only in n8n API, so we don't include it
         settings: {
           executionOrder: 'v1',
           saveManualExecutions: true,

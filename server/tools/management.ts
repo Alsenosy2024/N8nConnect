@@ -12,6 +12,10 @@ export const n8n_create_workflow: Tool = {
   inputSchema: { type: 'object', properties: { workflow: { type: 'object' } }, required: ['workflow'], additionalProperties: false },
   handler: async ({ workflow }) => {
     if (!mgmtEnabled()) return { content: asJsonContent({ error: 'Management tools disabled. Set N8N_API_URL & N8N_API_KEY.' }) };
+    
+    // Debug: Log the workflow payload being sent to n8n
+    console.log('🔍 Workflow payload being sent to n8n:', JSON.stringify(workflow, null, 2));
+    
     const res = await n8n.createWorkflow(workflow);
     return { content: asJsonContent(res) };
   }

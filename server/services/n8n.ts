@@ -15,13 +15,42 @@ export async function n8nFetch(path: string, init?: RequestInit) {
     'X-N8N-API-KEY': apiKey,
     ...(init?.headers ?? {}),
   };
-  const res = await request(url, { method: init?.method ?? 'GET', headers, body: init?.body });
-  if (res.statusCode >= 400) {
-    const text = await res.body.text();
-    throw new Error(`n8n API ${res.statusCode}: ${text}`);
+
+  // Add timeout and AbortController for better error handling
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    controller.abort();
+  }, 30000); // 30 second timeout
+
+  try {
+    console.log(`🌐 n8n API call: ${init?.method || 'GET'} ${url}`);
+    const startTime = Date.now();
+    
+    const res = await request(url, { 
+      method: init?.method ?? 'GET', 
+      headers, 
+      body: init?.body,
+      signal: controller.signal // Add abort signal
+    });
+    
+    clearTimeout(timeoutId);
+    const duration = Date.now() - startTime;
+    console.log(`✅ n8n API response: ${res.statusCode} in ${duration}ms`);
+    
+    if (res.statusCode >= 400) {
+      const text = await res.body.text();
+      throw new Error(`n8n API ${res.statusCode}: ${text}`);
+    }
+    const json = await res.body.json();
+    return json;
+  } catch (error: any) {
+    clearTimeout(timeoutId);
+    if (error.name === 'AbortError') {
+      throw new Error('n8n API request timed out after 30 seconds');
+    }
+    console.error(`❌ n8n API error:`, error.message);
+    throw error;
   }
-  const json = await res.body.json();
-  return json;
 }
 
 export const n8n = {

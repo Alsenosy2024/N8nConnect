@@ -34,23 +34,21 @@ async function callWithLLMTimeout(
     temperature: 0.2
   };
   
-  // Create abort controller for timeout
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-  
   try {
-    // Try primary model
-    const response = await openai.chat.completions.create({
-      ...enhancedParams,
-      signal: controller.signal
+    // Create timeout promise
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => {
+        reject(new Error('OpenAI request timed out'));
+      }, timeoutMs);
     });
-    clearTimeout(timeoutId);
+    
+    // Try primary model with timeout
+    const apiPromise = openai.chat.completions.create(enhancedParams);
+    const response = await Promise.race([apiPromise, timeoutPromise]);
     return response;
   } catch (error: any) {
-    clearTimeout(timeoutId);
-    
     // If timeout or model error, try fallback
-    if (error.name === 'AbortError' || error.message?.includes('model') || error.message?.includes('json')) {
+    if (error.message?.includes('timeout') || error.message?.includes('model') || error.message?.includes('json') || error.status === 400) {
       console.log(`Primary model failed (${error.message}), trying fallback model: ${fallbackModel}`);
       
       // Remove response_format if it caused issues and add strict JSON instruction
@@ -64,18 +62,18 @@ async function callWithLLMTimeout(
       }
       fallbackParams.model = fallbackModel;
       
-      const fallbackController = new AbortController();
-      const fallbackTimeoutId = setTimeout(() => fallbackController.abort(), timeoutMs);
-      
       try {
-        const response = await openai.chat.completions.create({
-          ...fallbackParams,
-          signal: fallbackController.signal
+        // Create fallback timeout promise
+        const fallbackTimeoutPromise = new Promise((_, reject) => {
+          setTimeout(() => {
+            reject(new Error('Fallback OpenAI request timed out'));
+          }, timeoutMs);
         });
-        clearTimeout(fallbackTimeoutId);
+        
+        const fallbackApiPromise = openai.chat.completions.create(fallbackParams);
+        const response = await Promise.race([fallbackApiPromise, fallbackTimeoutPromise]);
         return response;
       } catch (fallbackError) {
-        clearTimeout(fallbackTimeoutId);
         throw fallbackError;
       }
     }
@@ -169,44 +167,101 @@ export class AIWorkflowGenerator {
       console.log('✅ Workflow validated');
       
       // Step 4: Use MCP tool to create workflow in n8n
-      console.log('🔧 Using MCP tool to create workflow in n8n...');
-      const mcpResult = await n8n_create_workflow.handler({ 
+      console.log('🔧 MCP Tool Usage:start - Creating workflow in n8n...');
+      const mcpStartTime = Date.now();
+      
+      // Add timeout wrapper for MCP tool usage
+      const mcpPromise = n8n_create_workflow.handler({ 
         workflow: {
           name: workflow.name,
           nodes: workflow.nodes,
           connections: workflow.connections,
-          settings: workflow.settings,
-          active: false // Start inactive for safety
+          settings: workflow.settings
+          // Note: 'active' field is read-only in n8n API
         }
       });
       
-      // Parse MCP response
-      const mcpResponse = JSON.parse(mcpResult.content[0].text || '{}');
+      const timeoutPromise = new Promise((_, reject) => {
+        setTimeout(() => {
+          reject(new Error('MCP Tool Usage timed out after 45 seconds'));
+        }, 45000);
+      });
       
-      if (mcpResponse.success) {
-        // Log activity
-        await storage.logActivity({
-          action: 'AI automation built via MCP',
-          description: `AI assistant built automation "${workflow.name}" using MCP protocol`,
-          timestamp: new Date().toISOString(),
-          status: 'success'
-        });
+      const mcpResult = await Promise.race([mcpPromise, timeoutPromise]);
+      const mcpDuration = Date.now() - mcpStartTime;
+      console.log(`✅ MCP Tool Usage:done t=${mcpDuration}ms - Workflow created successfully`);
+      
+      // Debug: Add immediate logging to see what happens next
+      console.log('🔍 IMMEDIATE: MCP result received, type:', typeof mcpResult);
+      console.log('🔍 IMMEDIATE: MCP result keys:', mcpResult ? Object.keys(mcpResult) : 'mcpResult is null/undefined');
+      
+      // Debug: Log the raw MCP response
+      console.log('🔍 Raw MCP result:', JSON.stringify(mcpResult, null, 2));
+      
+      // Parse MCP response with robust error handling (per architect recommendations)
+      let data;
+      try {
+        const item = mcpResult?.content?.[0];
+        console.log('🔍 MCP item type:', item?.type, 'keys:', item ? Object.keys(item) : 'none');
         
+        if (item?.type === 'json' && item.data) {
+          data = item.data;
+        } else if (item?.type === 'text' && item.text) {
+          data = JSON.parse(item.text);
+        } else {
+          console.log('❌ Unexpected MCP content shape:', item);
+          throw new Error('Unexpected MCP content shape');
+        }
+      } catch (parseError) {
+        console.log('❌ Error parsing MCP response:', parseError);
+        console.log('🔍 Raw content structure:', typeof mcpResult?.content, mcpResult?.content);
+        throw new Error(`Failed to parse MCP response: ${parseError.message}`);
+      }
+      
+      console.log('🔍 Parsed MCP data:', JSON.stringify(data, null, 2));
+      
+      // Extract workflow ID and name
+      const workflowId = String(data?.id ?? '');
+      const workflowName = data?.name || workflow.name;
+      
+      console.log('🔍 EXTRACTED: workflowId =', workflowId);
+      console.log('🔍 EXTRACTED: workflowName =', workflowName);
+      
+      if (workflowId) {
         console.log('🎉 Automation successfully built in n8n via MCP!');
+        console.log(`🔗 Workflow ID: ${workflowId}`);
         
-        return {
+        // Build success response first (don't let storage failures affect this)
+        const successResponse = {
           success: true,
-          workflowId: mcpResponse.workflowId,
-          message: `✅ Automation "${workflow.name}" successfully built and deployed to n8n!`,
+          workflowId: workflowId,
+          message: `✅ Automation "${workflowName}" successfully built and deployed to n8n!`,
           workflow: {
             ...workflow,
-            id: mcpResponse.workflowId
+            id: workflowId,
+            versionId: data?.versionId
           }
         };
+        
+        // Try to log activity, but don't let storage failures affect workflow creation success
+        try {
+          await storage.logActivity({
+            action: 'AI automation built via MCP',
+            description: `AI assistant built automation "${workflowName}" using MCP protocol`,
+            timestamp: new Date().toISOString(),
+            status: 'success'
+          });
+          console.log('✅ Activity logged successfully');
+        } catch (storageError) {
+          console.log('⚠️ Storage logging failed (non-critical):', storageError.message);
+        }
+        
+        return successResponse;
       } else {
+        console.log('❌ No workflow ID found in response!');
         return {
           success: false,
-          message: `Failed to create workflow via MCP: ${mcpResponse.message || 'Unknown error'}`
+          message: data?.error ? `Failed to create workflow via MCP: ${data.error}` : `Failed to create workflow via MCP: No workflow ID returned`
         };
       }
       
@@ -390,17 +445,15 @@ Generate a working workflow that can be imported directly into n8n.
 
       const workflowData = JSON.parse(response.choices[0].message.content!);
       
+      // Filter out read-only fields from AI-generated settings
+      const { active, ...allowedSettings } = workflowData.settings || {};
+      
       return {
         name: workflowData.name || `Generated Workflow - ${new Date().toLocaleDateString()}`,
         description: workflowData.description || analysis.summary,
         nodes: workflowData.nodes || [],
         connections: workflowData.connections || {},
-        settings: {
-          executionOrder: 'v1',
-          saveManualExecutions: true,
-          callerPolicy: 'workflowsFromSameOwner',
-          ...workflowData.settings
-        }
+        settings: {}  // Empty settings object to avoid n8n API validation issues
       };
 
     } catch (error: any) {
