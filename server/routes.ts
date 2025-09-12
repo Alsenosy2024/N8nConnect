@@ -8,6 +8,8 @@ import { getDb, initSchema, checkAndSeedIfEmpty } from "./db/index.js";
 import { webSocketService } from "./services/websocket.js";
 import { executionMonitor } from "./services/execution-monitor.js";
 import { storage } from "./storage.js";
+import { n8nApi } from "./services/n8n-api";
+import { aiWorkflowGenerator, type WorkflowRequest } from "./services/ai-workflow-generator";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
@@ -231,6 +233,145 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to get monitoring status' });
+    }
+  });
+
+  // AI Workflow Generation Routes
+  app.post('/api/ai/analyze', async (req, res) => {
+    try {
+      const request: WorkflowRequest = req.body;
+      
+      if (!request.description) {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'Description is required' 
+        });
+      }
+
+      const analysis = await aiWorkflowGenerator.analyzeWorkflowRequest(request);
+      
+      res.json({
+        success: true,
+        analysis
+      });
+    } catch (error: any) {
+      console.error('Error analyzing workflow request:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to analyze workflow request'
+      });
+    }
+  });
+
+  app.post('/api/ai/generate', async (req, res) => {
+    try {
+      const { request, analysis } = req.body;
+      
+      if (!request || !analysis) {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'Request and analysis are required' 
+        });
+      }
+
+      const workflow = await aiWorkflowGenerator.generateWorkflow(request, analysis);
+      const validation = await aiWorkflowGenerator.validateWorkflow(workflow);
+      
+      res.json({
+        success: true,
+        workflow,
+        validation
+      });
+    } catch (error: any) {
+      console.error('Error generating workflow:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to generate workflow'
+      });
+    }
+  });
+
+  app.post('/api/ai/deploy', async (req, res) => {
+    try {
+      const { workflow } = req.body;
+      
+      if (!workflow) {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'Workflow is required' 
+        });
+      }
+
+      // First validate the workflow
+      const validation = await aiWorkflowGenerator.validateWorkflow(workflow);
+      if (!validation.isValid) {
+        return res.status(400).json({
+          success: false,
+          message: 'Workflow validation failed',
+          issues: validation.issues
+        });
+      }
+
+      // Test n8n connection
+      const connectionTest = await n8nApi.testConnection();
+      if (!connectionTest.success) {
+        return res.status(500).json({
+          success: false,
+          message: `Failed to connect to n8n: ${connectionTest.message}`
+        });
+      }
+
+      // Create workflow in n8n
+      const result = await n8nApi.createWorkflow({
+        name: workflow.name,
+        nodes: workflow.nodes,
+        connections: workflow.connections,
+        settings: workflow.settings,
+        active: false // Start inactive for safety
+      });
+
+      if (result.success) {
+        // Log activity
+        await storage.logActivity({
+          action: 'AI workflow created',
+          description: `Generated workflow "${workflow.name}" deployed to n8n`,
+          timestamp: new Date().toISOString()
+        });
+
+        res.json({
+          success: true,
+          workflowId: result.workflowId,
+          message: result.message,
+          workflow: {
+            ...workflow,
+            id: result.workflowId
+          }
+        });
+      } else {
+        res.status(500).json({
+          success: false,
+          message: result.message
+        });
+      }
+    } catch (error: any) {
+      console.error('Error deploying workflow:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to deploy workflow'
+      });
+    }
+  });
+
+  app.get('/api/ai/test-connection', async (req, res) => {
+    try {
+      const result = await n8nApi.testConnection();
+      res.json(result);
+    } catch (error: any) {
+      console.error('Error testing n8n connection:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to test n8n connection'
+      });
     }
   });
 

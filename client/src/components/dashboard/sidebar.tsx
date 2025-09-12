@@ -89,6 +89,18 @@ export default function Sidebar() {
           <i className="fas fa-chart-line"></i>
           <span>Analytics</span>
         </Link>
+        <Link 
+          href="/ai-assistant" 
+          className={`flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
+            location === '/ai-assistant' 
+              ? 'bg-primary text-primary-foreground' 
+              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          }`} 
+          data-testid="nav-ai-assistant"
+        >
+          <i className="fas fa-robot"></i>
+          <span>AI Assistant</span>
+        </Link>
       </nav>
 
       <div className="p-4 border-t border-border" data-testid="sidebar-footer">
