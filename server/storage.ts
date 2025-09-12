@@ -5,7 +5,14 @@ import {
   type ActivityLog, type InsertActivityLog,
   type WorkflowExecution, type InsertWorkflowExecution,
   type NodeExecution, type InsertNodeExecution,
-  type WorkflowMetrics, type InsertWorkflowMetrics
+  type WorkflowMetrics, type InsertWorkflowMetrics,
+  type McpSession, type InsertMcpSession,
+  type McpTimelineStep, type InsertMcpTimelineStep,
+  type McpNote, type InsertMcpNote,
+  type McpNoteHistory, type InsertMcpNoteHistory,
+  type McpCommand, type InsertMcpCommand,
+  type McpCanvasLayout, type InsertMcpCanvasLayout,
+  type McpSyncEvent, type InsertMcpSyncEvent
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 
@@ -35,6 +42,54 @@ export interface IStorage {
   // Tool Usage Analytics
   logToolUsage(usage: InsertMcpToolUsage): Promise<McpToolUsage>;
   getToolUsageStats(toolName?: string, period?: string): Promise<McpToolUsage[]>;
+
+  // ===== ENHANCED MCP FEATURES =====
+  
+  // MCP Session Management
+  createMcpSession(session: InsertMcpSession): Promise<McpSession>;
+  updateMcpSession(id: string, updates: Partial<InsertMcpSession>): Promise<McpSession | undefined>;
+  getMcpSession(id: string): Promise<McpSession | undefined>;
+  getMcpSessionsByStatus(statuses: string[]): Promise<McpSession[]>;
+  listMcpSessions(limit?: number): Promise<McpSession[]>;
+  
+  // Timeline Step Management
+  createMcpTimelineStep(step: InsertMcpTimelineStep): Promise<McpTimelineStep>;
+  updateMcpTimelineStep(id: string, updates: Partial<InsertMcpTimelineStep>): Promise<McpTimelineStep | undefined>;
+  getMcpTimelineStep(id: string): Promise<McpTimelineStep | undefined>;
+  getMcpTimelineStepByName(sessionId: string, stepName: string): Promise<McpTimelineStep | undefined>;
+  getMcpTimelineSteps(sessionId: string): Promise<McpTimelineStep[]>;
+  
+  // Notes Management
+  createMcpNote(note: InsertMcpNote): Promise<McpNote>;
+  updateMcpNote(id: string, updates: Partial<InsertMcpNote>): Promise<McpNote | undefined>;
+  getMcpNote(id: string): Promise<McpNote | undefined>;
+  getMcpNotes(sessionId: string): Promise<McpNote[]>;
+  getMcpNotesByType(sessionId: string, type: string): Promise<McpNote[]>;
+  deleteMcpNote(id: string): Promise<boolean>;
+  
+  // Note History Management
+  createMcpNoteHistory(history: InsertMcpNoteHistory): Promise<McpNoteHistory>;
+  getMcpNoteHistory(noteId: string): Promise<McpNoteHistory[]>;
+  
+  // Command Management
+  createMcpCommand(command: InsertMcpCommand): Promise<McpCommand>;
+  updateMcpCommand(id: string, updates: Partial<InsertMcpCommand>): Promise<McpCommand | undefined>;
+  getMcpCommand(id: string): Promise<McpCommand | undefined>;
+  getMcpCommands(sessionId: string): Promise<McpCommand[]>;
+  getPendingMcpCommands(sessionId?: string): Promise<McpCommand[]>;
+  
+  // Canvas Layout Management
+  createMcpCanvasLayout(layout: InsertMcpCanvasLayout): Promise<McpCanvasLayout>;
+  updateMcpCanvasLayout(id: string, updates: Partial<InsertMcpCanvasLayout>): Promise<McpCanvasLayout | undefined>;
+  getMcpCanvasLayout(id: string): Promise<McpCanvasLayout | undefined>;
+  getMcpCanvasLayouts(sessionId: string): Promise<McpCanvasLayout[]>;
+  getDefaultMcpCanvasLayout(sessionId: string): Promise<McpCanvasLayout | undefined>;
+  
+  // Sync Event Management
+  createMcpSyncEvent(event: InsertMcpSyncEvent): Promise<McpSyncEvent>;
+  getUnprocessedMcpSyncEvents(sessionId?: string, limit?: number): Promise<McpSyncEvent[]>;
+  markMcpSyncEventProcessed(id: string): Promise<boolean>;
+  cleanupMcpSyncEvents(olderThanHours?: number): Promise<number>;
 }
 
 export class MemStorage implements IStorage {
@@ -43,6 +98,15 @@ export class MemStorage implements IStorage {
   private workflowMetrics: Map<string, WorkflowMetrics> = new Map();
   private activities: ActivityLog[] = [];
   private toolUsage: McpToolUsage[] = [];
+  
+  // Enhanced MCP Features Storage
+  private mcpSessions: Map<string, McpSession> = new Map();
+  private mcpTimelineSteps: Map<string, McpTimelineStep> = new Map();
+  private mcpNotes: Map<string, McpNote> = new Map();
+  private mcpNoteHistory: Map<string, McpNoteHistory> = new Map();
+  private mcpCommands: Map<string, McpCommand> = new Map();
+  private mcpCanvasLayouts: Map<string, McpCanvasLayout> = new Map();
+  private mcpSyncEvents: Map<string, McpSyncEvent> = new Map();
 
   // Workflow Execution Methods
   async createWorkflowExecution(execution: InsertWorkflowExecution): Promise<WorkflowExecution> {
@@ -251,6 +315,325 @@ export class MemStorage implements IStorage {
     }
     
     return stats.sort((a, b) => new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime());
+  }
+
+  // ===== ENHANCED MCP FEATURES IMPLEMENTATION =====
+  
+  // MCP Session Management
+  async createMcpSession(session: InsertMcpSession): Promise<McpSession> {
+    const id = randomUUID();
+    const mcpSession: McpSession = {
+      ...session,
+      id,
+      completedAt: session.completedAt ?? null,
+      workflowId: session.workflowId ?? null,
+      workflowName: session.workflowName ?? null,
+      metadata: session.metadata ?? null,
+      currentStep: session.currentStep ?? null,
+      totalSteps: session.totalSteps ?? null
+    };
+    this.mcpSessions.set(id, mcpSession);
+    return mcpSession;
+  }
+
+  async updateMcpSession(id: string, updates: Partial<InsertMcpSession>): Promise<McpSession | undefined> {
+    const existing = this.mcpSessions.get(id);
+    if (!existing) return undefined;
+    
+    const updated = { ...existing, ...updates };
+    this.mcpSessions.set(id, updated);
+    return updated;
+  }
+
+  async getMcpSession(id: string): Promise<McpSession | undefined> {
+    return this.mcpSessions.get(id);
+  }
+
+  async getMcpSessionsByStatus(statuses: string[]): Promise<McpSession[]> {
+    return Array.from(this.mcpSessions.values()).filter(
+      session => statuses.includes(session.status)
+    );
+  }
+
+  async listMcpSessions(limit = 50): Promise<McpSession[]> {
+    return Array.from(this.mcpSessions.values())
+      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+      .slice(0, limit);
+  }
+
+  // Timeline Step Management
+  async createMcpTimelineStep(step: InsertMcpTimelineStep): Promise<McpTimelineStep> {
+    const id = randomUUID();
+    const timelineStep: McpTimelineStep = {
+      ...step,
+      id,
+      sessionId: step.sessionId ?? null,
+      startedAt: step.startedAt ?? null,
+      completedAt: step.completedAt ?? null,
+      duration: step.duration ?? null,
+      input: step.input ?? null,
+      output: step.output ?? null,
+      error: step.error ?? null,
+      notes: step.notes ?? null
+    };
+    this.mcpTimelineSteps.set(id, timelineStep);
+    return timelineStep;
+  }
+
+  async updateMcpTimelineStep(id: string, updates: Partial<InsertMcpTimelineStep>): Promise<McpTimelineStep | undefined> {
+    const existing = this.mcpTimelineSteps.get(id);
+    if (!existing) return undefined;
+    
+    const updated = { ...existing, ...updates };
+    this.mcpTimelineSteps.set(id, updated);
+    return updated;
+  }
+
+  async getMcpTimelineStep(id: string): Promise<McpTimelineStep | undefined> {
+    return this.mcpTimelineSteps.get(id);
+  }
+
+  async getMcpTimelineStepByName(sessionId: string, stepName: string): Promise<McpTimelineStep | undefined> {
+    return Array.from(this.mcpTimelineSteps.values()).find(
+      step => step.sessionId === sessionId && step.stepName === stepName
+    );
+  }
+
+  async getMcpTimelineSteps(sessionId: string): Promise<McpTimelineStep[]> {
+    return Array.from(this.mcpTimelineSteps.values())
+      .filter(step => step.sessionId === sessionId)
+      .sort((a, b) => a.stepNumber - b.stepNumber);
+  }
+
+  // Notes Management
+  async createMcpNote(note: InsertMcpNote): Promise<McpNote> {
+    const id = randomUUID();
+    const mcpNote: McpNote = {
+      ...note,
+      id,
+      sessionId: note.sessionId ?? null,
+      status: note.status ?? null,
+      priority: note.priority ?? null,
+      tags: note.tags ?? null,
+      position: note.position ?? null,
+      size: note.size ?? null,
+      style: note.style ?? null,
+      linkedNotes: note.linkedNotes ?? null,
+      actionable: note.actionable ?? null,
+      actionConfig: note.actionConfig ?? null,
+      version: note.version ?? null
+    };
+    this.mcpNotes.set(id, mcpNote);
+    return mcpNote;
+  }
+
+  async updateMcpNote(id: string, updates: Partial<InsertMcpNote>): Promise<McpNote | undefined> {
+    const existing = this.mcpNotes.get(id);
+    if (!existing) return undefined;
+    
+    const updated = { 
+      ...existing, 
+      ...updates,
+      updatedAt: new Date().toISOString(),
+      version: (existing.version || 0) + 1
+    };
+    this.mcpNotes.set(id, updated);
+    return updated;
+  }
+
+  async getMcpNote(id: string): Promise<McpNote | undefined> {
+    return this.mcpNotes.get(id);
+  }
+
+  async getMcpNotes(sessionId: string): Promise<McpNote[]> {
+    return Array.from(this.mcpNotes.values())
+      .filter(note => note.sessionId === sessionId && note.status !== 'deleted')
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  async getMcpNotesByType(sessionId: string, type: string): Promise<McpNote[]> {
+    return Array.from(this.mcpNotes.values())
+      .filter(note => note.sessionId === sessionId && note.type === type && note.status !== 'deleted');
+  }
+
+  async deleteMcpNote(id: string): Promise<boolean> {
+    const existing = this.mcpNotes.get(id);
+    if (!existing) return false;
+    
+    // Soft delete
+    const updated = { 
+      ...existing, 
+      status: 'deleted',
+      updatedAt: new Date().toISOString()
+    };
+    this.mcpNotes.set(id, updated);
+    return true;
+  }
+
+  // Note History Management
+  async createMcpNoteHistory(history: InsertMcpNoteHistory): Promise<McpNoteHistory> {
+    const id = randomUUID();
+    const noteHistory: McpNoteHistory = {
+      ...history,
+      id,
+      noteId: history.noteId ?? null,
+      changes: history.changes ?? null,
+      changeReason: history.changeReason ?? null
+    };
+    this.mcpNoteHistory.set(id, noteHistory);
+    return noteHistory;
+  }
+
+  async getMcpNoteHistory(noteId: string): Promise<McpNoteHistory[]> {
+    return Array.from(this.mcpNoteHistory.values())
+      .filter(history => history.noteId === noteId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  // Command Management
+  async createMcpCommand(command: InsertMcpCommand): Promise<McpCommand> {
+    const id = randomUUID();
+    const mcpCommand: McpCommand = {
+      ...command,
+      id,
+      sessionId: command.sessionId ?? null,
+      targetType: command.targetType ?? null,
+      targetId: command.targetId ?? null,
+      parameters: command.parameters ?? null,
+      status: command.status ?? null,
+      executedAt: command.executedAt ?? null,
+      completedAt: command.completedAt ?? null,
+      result: command.result ?? null,
+      error: command.error ?? null,
+      isRollbackable: command.isRollbackable ?? null,
+      rollbackData: command.rollbackData ?? null
+    };
+    this.mcpCommands.set(id, mcpCommand);
+    return mcpCommand;
+  }
+
+  async updateMcpCommand(id: string, updates: Partial<InsertMcpCommand>): Promise<McpCommand | undefined> {
+    const existing = this.mcpCommands.get(id);
+    if (!existing) return undefined;
+    
+    const updated = { ...existing, ...updates };
+    this.mcpCommands.set(id, updated);
+    return updated;
+  }
+
+  async getMcpCommand(id: string): Promise<McpCommand | undefined> {
+    return this.mcpCommands.get(id);
+  }
+
+  async getMcpCommands(sessionId: string): Promise<McpCommand[]> {
+    return Array.from(this.mcpCommands.values())
+      .filter(command => command.sessionId === sessionId)
+      .sort((a, b) => new Date(b.executedAt || '').getTime() - new Date(a.executedAt || '').getTime());
+  }
+
+  async getPendingMcpCommands(sessionId?: string): Promise<McpCommand[]> {
+    let commands = Array.from(this.mcpCommands.values()).filter(
+      command => command.status === 'pending'
+    );
+    
+    if (sessionId) {
+      commands = commands.filter(command => command.sessionId === sessionId);
+    }
+    
+    return commands;
+  }
+
+  // Canvas Layout Management
+  async createMcpCanvasLayout(layout: InsertMcpCanvasLayout): Promise<McpCanvasLayout> {
+    const id = randomUUID();
+    const canvasLayout: McpCanvasLayout = {
+      ...layout,
+      id,
+      sessionId: layout.sessionId ?? null,
+      isDefault: layout.isDefault ?? null,
+      viewSettings: layout.viewSettings ?? null
+    };
+    this.mcpCanvasLayouts.set(id, canvasLayout);
+    return canvasLayout;
+  }
+
+  async updateMcpCanvasLayout(id: string, updates: Partial<InsertMcpCanvasLayout>): Promise<McpCanvasLayout | undefined> {
+    const existing = this.mcpCanvasLayouts.get(id);
+    if (!existing) return undefined;
+    
+    const updated = { 
+      ...existing, 
+      ...updates,
+      updatedAt: new Date().toISOString()
+    };
+    this.mcpCanvasLayouts.set(id, updated);
+    return updated;
+  }
+
+  async getMcpCanvasLayout(id: string): Promise<McpCanvasLayout | undefined> {
+    return this.mcpCanvasLayouts.get(id);
+  }
+
+  async getMcpCanvasLayouts(sessionId: string): Promise<McpCanvasLayout[]> {
+    return Array.from(this.mcpCanvasLayouts.values())
+      .filter(layout => layout.sessionId === sessionId);
+  }
+
+  async getDefaultMcpCanvasLayout(sessionId: string): Promise<McpCanvasLayout | undefined> {
+    return Array.from(this.mcpCanvasLayouts.values()).find(
+      layout => layout.sessionId === sessionId && layout.isDefault === 1
+    );
+  }
+
+  // Sync Event Management
+  async createMcpSyncEvent(event: InsertMcpSyncEvent): Promise<McpSyncEvent> {
+    const id = randomUUID();
+    const syncEvent: McpSyncEvent = {
+      ...event,
+      id,
+      sessionId: event.sessionId ?? null,
+      data: event.data ?? null,
+      processed: event.processed ?? null
+    };
+    this.mcpSyncEvents.set(id, syncEvent);
+    return syncEvent;
+  }
+
+  async getUnprocessedMcpSyncEvents(sessionId?: string, limit = 100): Promise<McpSyncEvent[]> {
+    let events = Array.from(this.mcpSyncEvents.values()).filter(
+      event => event.processed === 0
+    );
+    
+    if (sessionId) {
+      events = events.filter(event => event.sessionId === sessionId);
+    }
+    
+    return events
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+      .slice(0, limit);
+  }
+
+  async markMcpSyncEventProcessed(id: string): Promise<boolean> {
+    const existing = this.mcpSyncEvents.get(id);
+    if (!existing) return false;
+    
+    const updated = { ...existing, processed: 1 };
+    this.mcpSyncEvents.set(id, updated);
+    return true;
+  }
+
+  async cleanupMcpSyncEvents(olderThanHours = 24): Promise<number> {
+    const cutoffTime = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
+    let cleaned = 0;
+    
+    for (const [id, event] of Array.from(this.mcpSyncEvents.entries())) {
+      if (event.processed === 1 && new Date(event.timestamp) < cutoffTime) {
+        this.mcpSyncEvents.delete(id);
+        cleaned++;
+      }
+    }
+    
+    return cleaned;
   }
 }
 
