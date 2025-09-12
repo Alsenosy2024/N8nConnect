@@ -118,7 +118,6 @@ Consider:
         model: "gpt-5",
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
-        temperature: 0.3,
       });
 
       const analysis = JSON.parse(response.choices[0].message.content!);
@@ -227,7 +226,6 @@ Generate a working workflow that can be imported directly into n8n.
         model: "gpt-5",
         messages: [{ role: "user", content: prompt }],
         response_format: { type: "json_object" },
-        temperature: 0.2,
       });
 
       const workflowData = JSON.parse(response.choices[0].message.content!);
