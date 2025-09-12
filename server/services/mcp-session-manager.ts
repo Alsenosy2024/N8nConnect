@@ -141,11 +141,20 @@ export class McpSessionManager {
       throw new Error(`Failed to update timeline step '${stepName}' for session ${sessionId}`);
     }
 
-    // Update session current step
+    // Update session current step and status consistently
     const stepNumber = MCP_AUTOMATION_STEPS.findIndex(s => s.name === stepName) + 1;
+    const statusMap: Record<string, string> = {
+      'analysis': 'analyzing',
+      'planning': 'planning', 
+      'node_selection': 'building',
+      'workflow_generation': 'building',
+      'validation': 'validating',
+      'deployment': 'deploying'
+    };
+    
     await this.storage.updateMcpSession(sessionId, { 
       currentStep: stepNumber,
-      status: stepName 
+      status: statusMap[stepName] || stepName 
     });
 
     // Create step progress note

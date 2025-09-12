@@ -10,6 +10,15 @@ import { executionMonitor } from "./services/execution-monitor.js";
 import { storage } from "./storage.js";
 import { n8nApi } from "./services/n8n-api";
 import { aiWorkflowGenerator, type WorkflowRequest, testOpenAIConnection } from "./services/ai-workflow-generator";
+import { McpSessionManager } from "./services/mcp-session-manager";
+import { z } from "zod";
+// Validation utilities for MCP API endpoints
+
+// Validation helpers
+const validateStepName = (stepName: string) => {
+  const validSteps = ['analysis', 'planning', 'node_selection', 'workflow_generation', 'validation', 'deployment'];
+  return validSteps.includes(stepName);
+};
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
@@ -265,7 +274,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const result = await aiWorkflowGenerator.buildAutomationWithMCP({
         description,
-        userId: req.session?.userId || 'anonymous'
+        userId: 'anonymous' // Session handling will be implemented later
       });
 
       res.json(result);
@@ -401,6 +410,472 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({
         success: false,
         message: error.message || 'Failed to deploy workflow'
+      });
+    }
+  });
+
+  // Initialize MCP Session Manager
+  const mcpSessionManager = new McpSessionManager(storage);
+
+  // ===== MCP ENHANCED FEATURES API ENDPOINTS =====
+
+  // MCP Session Management
+  app.get('/api/mcp/sessions', async (req, res) => {
+    try {
+      const { status, limit = 50 } = req.query;
+      
+      let sessions;
+      if (status && typeof status === 'string') {
+        const statuses = status.split(',');
+        sessions = await storage.getMcpSessionsByStatus(statuses);
+      } else {
+        sessions = await storage.listMcpSessions(Number(limit));
+      }
+      
+      res.json({ sessions });
+    } catch (error: any) {
+      console.error('Error fetching MCP sessions:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch MCP sessions'
+      });
+    }
+  });
+
+  app.get('/api/mcp/sessions/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { include } = req.query;
+      
+      if (include === 'timeline') {
+        const result = await mcpSessionManager.getSessionWithTimeline(id);
+        res.json(result);
+      } else {
+        const session = await storage.getMcpSession(id);
+        if (!session) {
+          return res.status(404).json({
+            success: false,
+            message: 'Session not found'
+          });
+        }
+        res.json({ session });
+      }
+    } catch (error: any) {
+      console.error('Error fetching MCP session:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch MCP session'
+      });
+    }
+  });
+
+  app.post('/api/mcp/sessions', async (req, res) => {
+    try {
+      const { userRequest } = req.body;
+      
+      if (!userRequest || typeof userRequest !== 'string' || userRequest.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'User request is required and must be a non-empty string'
+        });
+      }
+      
+      const session = await mcpSessionManager.createSession(userRequest);
+      res.json({ success: true, session });
+    } catch (error: any) {
+      console.error('Error creating MCP session:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to create MCP session'
+      });
+    }
+  });
+
+  app.get('/api/mcp/sessions/:id/stats', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const stats = await mcpSessionManager.getSessionStats(id);
+      res.json({ stats });
+    } catch (error: any) {
+      console.error('Error fetching session stats:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch session stats'
+      });
+    }
+  });
+
+  // Timeline Step Management
+  app.post('/api/mcp/sessions/:id/steps/:stepName/start', async (req, res) => {
+    try {
+      const { id, stepName } = req.params;
+      
+      if (!validateStepName(stepName)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid step name. Must be one of: analysis, planning, node_selection, workflow_generation, validation, deployment'
+        });
+      }
+      
+      const { input } = req.body;
+      const step = await mcpSessionManager.startStep(id, stepName, input);
+      res.json({ success: true, step });
+    } catch (error: any) {
+      console.error('Error starting MCP step:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to start MCP step'
+      });
+    }
+  });
+
+  app.post('/api/mcp/sessions/:id/steps/:stepName/complete', async (req, res) => {
+    try {
+      const { id, stepName } = req.params;
+      
+      if (!validateStepName(stepName)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid step name. Must be one of: analysis, planning, node_selection, workflow_generation, validation, deployment'
+        });
+      }
+      
+      const { output, notes } = req.body;
+      const step = await mcpSessionManager.completeStep(id, stepName, output, notes);
+      res.json({ success: true, step });
+    } catch (error: any) {
+      console.error('Error completing MCP step:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to complete MCP step'
+      });
+    }
+  });
+
+  app.post('/api/mcp/sessions/:id/steps/:stepName/fail', async (req, res) => {
+    try {
+      const { id, stepName } = req.params;
+      
+      if (!validateStepName(stepName)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid step name. Must be one of: analysis, planning, node_selection, workflow_generation, validation, deployment'
+        });
+      }
+      
+      const { error: stepError } = req.body;
+      if (!stepError || typeof stepError !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Error message is required and must be a string'
+        });
+      }
+      
+      const step = await mcpSessionManager.failStep(id, stepName, stepError);
+      res.json({ success: true, step });
+    } catch (error: any) {
+      console.error('Error failing MCP step:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fail MCP step'
+      });
+    }
+  });
+
+  // Notes Management
+  app.get('/api/mcp/sessions/:id/notes', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { type } = req.query;
+      
+      let notes;
+      if (type && typeof type === 'string') {
+        notes = await storage.getMcpNotesByType(id, type);
+      } else {
+        notes = await storage.getMcpNotes(id);
+      }
+      
+      res.json({ notes });
+    } catch (error: any) {
+      console.error('Error fetching notes:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch notes'
+      });
+    }
+  });
+
+  app.post('/api/mcp/sessions/:id/notes', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { title, content, type = 'analysis' } = req.body;
+      
+      if (!title || typeof title !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Title is required and must be a string'
+        });
+      }
+      
+      if (!content || typeof content !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Content is required and must be a string'
+        });
+      }
+      
+      const noteData = { 
+        title, 
+        content, 
+        type,
+        ...req.body 
+      };
+      
+      const note = await mcpSessionManager.createNote(id, noteData);
+      res.json({ success: true, note });
+    } catch (error: any) {
+      console.error('Error creating note:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to create note'
+      });
+    }
+  });
+
+  app.put('/api/mcp/notes/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const updates = req.body;
+      
+      // Record version history before update
+      const existingNote = await storage.getMcpNote(id);
+      if (existingNote) {
+        await storage.createMcpNoteHistory({
+          noteId: id,
+          version: (existingNote.version || 1) + 1,
+          changeType: 'update',
+          title: existingNote.title,
+          content: existingNote.content,
+          changes: JSON.stringify(updates),
+          changeReason: updates.changeReason || 'Manual edit',
+          createdAt: new Date().toISOString()
+        });
+      }
+      
+      const note = await storage.updateMcpNote(id, updates);
+      if (!note) {
+        return res.status(404).json({
+          success: false,
+          message: 'Note not found'
+        });
+      }
+      
+      res.json({ success: true, note });
+    } catch (error: any) {
+      console.error('Error updating note:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to update note'
+      });
+    }
+  });
+
+  app.delete('/api/mcp/notes/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      
+      const success = await storage.deleteMcpNote(id);
+      if (!success) {
+        return res.status(404).json({
+          success: false,
+          message: 'Note not found'
+        });
+      }
+      
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error('Error deleting note:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to delete note'
+      });
+    }
+  });
+
+  app.get('/api/mcp/notes/:id/history', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const history = await storage.getMcpNoteHistory(id);
+      res.json({ history });
+    } catch (error: any) {
+      console.error('Error fetching note history:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch note history'
+      });
+    }
+  });
+
+  // Command Management (for in-place editing)
+  app.post('/api/mcp/commands', async (req, res) => {
+    try {
+      const { command, commandType, sessionId } = req.body;
+      
+      if (!command || typeof command !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Command is required and must be a string'
+        });
+      }
+      
+      if (!commandType || typeof commandType !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Command type is required and must be a string'
+        });
+      }
+      
+      const commandData = {
+        command,
+        commandType,
+        sessionId,
+        status: 'pending',
+        executedAt: new Date().toISOString(),
+        ...req.body
+      };
+      
+      const createdCommand = await storage.createMcpCommand(commandData);
+      res.json({ success: true, command: createdCommand });
+    } catch (error: any) {
+      console.error('Error creating command:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to create command'
+      });
+    }
+  });
+
+  app.get('/api/mcp/commands/pending', async (req, res) => {
+    try {
+      const { sessionId } = req.query;
+      const commands = await storage.getPendingMcpCommands(
+        sessionId ? String(sessionId) : undefined
+      );
+      res.json({ commands });
+    } catch (error: any) {
+      console.error('Error fetching pending commands:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch pending commands'
+      });
+    }
+  });
+
+  app.put('/api/mcp/commands/:id/execute', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { result } = req.body;
+      
+      const command = await storage.updateMcpCommand(id, {
+        status: 'completed',
+        executedAt: new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+        result: JSON.stringify(result)
+      });
+      
+      res.json({ success: true, command });
+    } catch (error: any) {
+      console.error('Error executing command:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to execute command'
+      });
+    }
+  });
+
+  // Canvas Layout Management
+  app.get('/api/mcp/sessions/:id/canvas', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const layouts = await storage.getMcpCanvasLayouts(id);
+      const defaultLayout = await storage.getDefaultMcpCanvasLayout(id);
+      res.json({ layouts, defaultLayout });
+    } catch (error: any) {
+      console.error('Error fetching canvas layouts:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch canvas layouts'
+      });
+    }
+  });
+
+  app.post('/api/mcp/sessions/:id/canvas', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { name, layout } = req.body;
+      
+      if (!name || typeof name !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Name is required and must be a string'
+        });
+      }
+      
+      if (!layout || typeof layout !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Layout is required and must be a string'
+        });
+      }
+      
+      const layoutData = {
+        sessionId: id,
+        name,
+        layout,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        ...req.body
+      };
+      
+      const createdLayout = await storage.createMcpCanvasLayout(layoutData);
+      res.json({ success: true, layout: createdLayout });
+    } catch (error: any) {
+      console.error('Error creating canvas layout:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to create canvas layout'
+      });
+    }
+  });
+
+  // Sync Events (for real-time updates)
+  app.get('/api/mcp/sync/events', async (req, res) => {
+    try {
+      const { sessionId, limit = 100 } = req.query;
+      const events = await storage.getUnprocessedMcpSyncEvents(
+        sessionId ? String(sessionId) : undefined,
+        Number(limit)
+      );
+      res.json({ events });
+    } catch (error: any) {
+      console.error('Error fetching sync events:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch sync events'
+      });
+    }
+  });
+
+  app.post('/api/mcp/sync/events/:id/ack', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const success = await storage.markMcpSyncEventProcessed(id);
+      res.json({ success });
+    } catch (error: any) {
+      console.error('Error acknowledging sync event:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to acknowledge sync event'
       });
     }
   });
