@@ -4,12 +4,24 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import Dashboard from "@/pages/dashboard";
+import Configuration from "@/pages/configuration";
+import NodeLibrary from "@/pages/node-library";
+import McpTools from "@/pages/mcp-tools";
+import Documentation from "@/pages/documentation";
+import Analytics from "@/pages/analytics";
+import NotFound from "@/pages/not-found";
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={Dashboard} />
       <Route path="/dashboard" component={Dashboard} />
+      <Route path="/configuration" component={Configuration} />
+      <Route path="/node-library" component={NodeLibrary} />
+      <Route path="/mcp-tools" component={McpTools} />
+      <Route path="/documentation" component={Documentation} />
+      <Route path="/analytics" component={Analytics} />
+      <Route component={NotFound} />
     </Switch>
   );
 }
