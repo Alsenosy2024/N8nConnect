@@ -18,9 +18,16 @@ export function initSchema() {
   db.exec(schema);
 }
 
+interface NodeSearchRow {
+  node_type: string;
+  name: string;
+  category: string;
+  markdown?: string;
+}
+
 export function seedSearchIndex() {
   const db = getDb();
-  const rows = db.prepare('SELECT n.type AS node_type, n.name, n.category, d.markdown FROM nodes n LEFT JOIN node_docs d ON d.node_type = n.type').all();
+  const rows = db.prepare('SELECT n.type AS node_type, n.name, n.category, d.markdown FROM nodes n LEFT JOIN node_docs d ON d.node_type = n.type').all() as NodeSearchRow[];
   const insert = db.prepare('INSERT INTO node_search(node_type, name, category, markdown) VALUES (?, ?, ?, ?)');
   const clear = db.prepare('DELETE FROM node_search');
   const tx = db.transaction(() => {
@@ -30,9 +37,14 @@ export function seedSearchIndex() {
   tx();
 }
 
+interface NodeCountResult {
+  count: number;
+}
+
 export function checkAndSeedIfEmpty() {
   const db = getDb();
-  const nodeCount = db.prepare('SELECT COUNT(*) as count FROM nodes').get()?.count || 0;
+  const result = db.prepare('SELECT COUNT(*) as count FROM nodes').get() as NodeCountResult | undefined;
+  const nodeCount = result?.count || 0;
   
   if (nodeCount === 0) {
     console.log('Database empty, seeding initial data...');

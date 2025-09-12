@@ -57,13 +57,16 @@ export class PostgresStorage implements IStorage {
   }
 
   async listWorkflowExecutions(workflowId?: string, limit = 50): Promise<WorkflowExecution[]> {
-    let query = db.select().from(workflowExecutions);
-    
     if (workflowId) {
-      query = query.where(eq(workflowExecutions.workflowId, workflowId));
+      return await db.select()
+        .from(workflowExecutions)
+        .where(eq(workflowExecutions.workflowId, workflowId))
+        .orderBy(desc(workflowExecutions.startedAt))
+        .limit(limit);
     }
     
-    return await query
+    return await db.select()
+      .from(workflowExecutions)
       .orderBy(desc(workflowExecutions.startedAt))
       .limit(limit);
   }
@@ -150,16 +153,11 @@ export class PostgresStorage implements IStorage {
   }
 
   async getToolUsageStats(toolName?: string, period?: string): Promise<McpToolUsage[]> {
-    let query = db.select().from(mcpToolUsage);
+    const now = new Date();
+    const periodStart = new Date();
     
-    if (toolName) {
-      query = query.where(eq(mcpToolUsage.toolName, toolName));
-    }
-    
+    // Calculate period start if provided
     if (period) {
-      const now = new Date();
-      const periodStart = new Date();
-      
       switch(period) {
         case 'hour':
           periodStart.setHours(now.getHours() - 1);
@@ -173,10 +171,32 @@ export class PostgresStorage implements IStorage {
         default:
           periodStart.setDate(now.getDate() - 1);
       }
-      
-      query = query.where(sql`${mcpToolUsage.executedAt} >= ${periodStart.toISOString()}`);
     }
     
-    return await query.orderBy(desc(mcpToolUsage.executedAt));
+    // Build conditions array
+    const conditions = [];
+    if (toolName) {
+      conditions.push(eq(mcpToolUsage.toolName, toolName));
+    }
+    if (period) {
+      conditions.push(sql`${mcpToolUsage.executedAt} >= ${periodStart.toISOString()}`);
+    }
+    
+    // Execute query based on conditions
+    if (conditions.length === 0) {
+      return await db.select()
+        .from(mcpToolUsage)
+        .orderBy(desc(mcpToolUsage.executedAt));
+    } else if (conditions.length === 1) {
+      return await db.select()
+        .from(mcpToolUsage)
+        .where(conditions[0])
+        .orderBy(desc(mcpToolUsage.executedAt));
+    } else {
+      return await db.select()
+        .from(mcpToolUsage)
+        .where(and(...conditions))
+        .orderBy(desc(mcpToolUsage.executedAt));
+    }
   }
 }

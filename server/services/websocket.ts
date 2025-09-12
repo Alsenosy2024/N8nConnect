@@ -125,13 +125,31 @@ class WebSocketService {
   }
 
   // Broadcast execution updates to all connected clients
-  broadcastExecutionUpdate(update: WorkflowExecutionUpdate) {
+  broadcastExecutionUpdate(update: ExecutionUpdateMessage | WorkflowExecutionUpdate) {
     if (this.clients.size === 0) return;
 
-    const message = JSON.stringify({
-      ...update,
-      timestamp: new Date().toISOString()
-    });
+    // Convert legacy WorkflowExecutionUpdate to ExecutionUpdateMessage format if needed
+    let message: string;
+    if ('workflowName' in update && update.workflowName !== undefined) {
+      // This is a WorkflowExecutionUpdate, convert to ExecutionUpdateMessage format
+      const executionMessage: ExecutionUpdateMessage = {
+        type: update.type as 'execution_started' | 'execution_completed' | 'execution_failed' | 'execution_waiting',
+        executionId: update.executionId,
+        workflowId: update.workflowId,
+        workflowName: update.workflowName || 'Unknown Workflow',
+        status: update.status === 'running' ? 'running' : 
+               update.status === 'success' ? 'success' : 
+               update.status === 'error' ? 'error' : 'waiting',
+        timestamp: update.timestamp || new Date().toISOString(),
+        error: update.error
+      };
+      message = JSON.stringify(executionMessage);
+    } else {
+      message = JSON.stringify({
+        ...update,
+        timestamp: update.timestamp || new Date().toISOString()
+      });
+    }
 
     this.clients.forEach((ws) => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -168,7 +186,7 @@ class WebSocketService {
         successCount: metrics.successCount || 0,
         errorCount: metrics.errorCount || 0,
         avgDuration: metrics.avgDuration || 0,
-        successRate: metrics.executionCount > 0 ? ((metrics.successCount || 0) / metrics.executionCount) * 100 : 0
+        successRate: (metrics.executionCount ?? 0) > 0 ? ((metrics.successCount || 0) / (metrics.executionCount ?? 0)) * 100 : 0
       }
     };
 
