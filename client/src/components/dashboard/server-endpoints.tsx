@@ -8,24 +8,18 @@ export default function ServerEndpoints() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const startHttpServer = useMutation({
-    mutationFn: () => apiRequest('POST', '/api/mcp/start-http'),
-    onSuccess: () => {
-      setHttpServerStarted(true);
+  // SECURITY: HTTP server endpoint removed due to critical security vulnerability
+  // This feature spawned detached processes with exposed API keys without authentication
+  const startHttpServer = {
+    mutate: () => {
       toast({
-        title: "HTTP Server Started",
-        description: "MCP HTTP server is now running on port 3000",
-      });
-      queryClient.invalidateQueries({ queryKey: ['/api/status'] });
-    },
-    onError: (error) => {
-      toast({
-        title: "Failed to Start Server",
-        description: error instanceof Error ? error.message : "Unknown error",
+        title: "Feature Disabled",
+        description: "HTTP server endpoint has been disabled for security reasons",
         variant: "destructive",
       });
     },
-  });
+    isPending: false
+  };
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);

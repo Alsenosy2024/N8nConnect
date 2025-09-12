@@ -1,8 +1,7 @@
-import type { Express } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { readFileSync, existsSync, mkdirSync } from "fs";
 import { resolve } from "path";
-import { spawn } from "child_process";
 import { n8n } from "./services/n8n.js";
 import { getDb, initSchema, checkAndSeedIfEmpty } from "./db/index.js";
 import { webSocketService } from "./services/websocket.js";
@@ -14,6 +13,56 @@ import { McpSessionManager } from "./services/mcp-session-manager";
 import { McpCommandProcessor } from "./services/mcp-command-processor";
 import { z } from "zod";
 // Validation utilities for MCP API endpoints
+
+// Security middleware for API authentication
+const requireAuth = (req: Request, res: Response, next: NextFunction) => {
+  const apiKey = req.headers.authorization?.replace('Bearer ', '') || 
+                 req.headers['x-api-key'] as string ||
+                 req.query.api_key as string;
+  
+  const expectedApiKey = process.env.API_KEY || process.env.N8N_API_KEY;
+  
+  // If no API key is configured, log warning but allow access (development mode)
+  if (!expectedApiKey) {
+    console.warn('⚠️  WARNING: No API key configured. Set API_KEY or N8N_API_KEY environment variable for security.');
+    return next();
+  }
+  
+  if (!apiKey || apiKey !== expectedApiKey) {
+    return res.status(401).json({ 
+      error: 'Unauthorized', 
+      message: 'Valid API key required. Provide via Authorization header, x-api-key header, or api_key query parameter.' 
+    });
+  }
+  
+  next();
+};
+
+// Rate limiting for sensitive endpoints
+const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
+const RATE_LIMIT_WINDOW = 60000; // 1 minute
+const RATE_LIMIT_MAX_REQUESTS = 10;
+
+const rateLimit = (req: Request, res: Response, next: NextFunction) => {
+  const clientIP = req.ip || req.connection.remoteAddress || 'unknown';
+  const now = Date.now();
+  const clientData = rateLimitMap.get(clientIP);
+  
+  if (!clientData || now > clientData.resetTime) {
+    rateLimitMap.set(clientIP, { count: 1, resetTime: now + RATE_LIMIT_WINDOW });
+    return next();
+  }
+  
+  if (clientData.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return res.status(429).json({ 
+      error: 'Too Many Requests', 
+      message: 'Rate limit exceeded. Please try again later.' 
+    });
+  }
+  
+  clientData.count++;
+  next();
+};
 
 // Validation helpers
 const validateStepName = (stepName: string) => {
@@ -115,31 +164,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/mcp/start-http", async (req, res) => {
-    try {
-      // Start MCP HTTP server
-      const mcpProcess = spawn('node', ['dist/server/mcp/http.js'], {
-        env: { 
-          ...process.env, 
-          PORT: '3000',
-          N8N_API_URL: process.env.N8N_API_URL || 'https://alsenosy.app.n8n.cloud',
-          N8N_API_KEY: process.env.N8N_API_KEY || ''
-        },
-        detached: true,
-        stdio: 'ignore'
-      });
-      
-      mcpProcess.unref();
-      
-      res.json({ 
-        success: true, 
-        message: 'MCP HTTP server started on port 3000',
-        endpoint: 'http://localhost:3000/mcp'
-      });
-    } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to start MCP server' });
-    }
-  });
+  // SECURITY: Removed dangerous /api/mcp/start-http endpoint that spawned detached processes
+  // with exposed API keys. This endpoint was a critical security vulnerability.
+  // If MCP HTTP functionality is needed, it should be implemented with proper:
+  // - Authentication and authorization
+  // - Process management and lifecycle tracking
+  // - Secure environment variable handling
+  // - Input validation and rate limiting
 
   app.get("/api/activity", async (req, res) => {
     try {
@@ -208,7 +239,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Execution Monitoring Control Routes
-  app.post("/api/monitoring/start", async (req, res) => {
+  app.post("/api/monitoring/start", requireAuth, rateLimit, async (req, res) => {
     try {
       if (executionMonitor.isMonitoring()) {
         return res.json({ message: 'Monitoring already running', status: 'running' });
@@ -221,7 +252,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/monitoring/stop", async (req, res) => {
+  app.post("/api/monitoring/stop", requireAuth, rateLimit, async (req, res) => {
     try {
       await executionMonitor.stopMonitoring();
       res.json({ message: 'Execution monitoring stopped', status: 'stopped' });
@@ -247,7 +278,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // AI Test Connection Route
-  app.get('/api/ai/test-connection', async (req, res) => {
+  app.get('/api/ai/test-connection', requireAuth, async (req, res) => {
     try {
       const result = await testOpenAIConnection();
       res.json(result);
@@ -260,7 +291,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // AI Automation Building with MCP - NEW MAIN METHOD
-  app.post('/api/ai/build', async (req, res) => {
+  app.post('/api/ai/build', requireAuth, rateLimit, async (req, res) => {
     try {
       const { description } = req.body;
       
@@ -289,7 +320,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // AI Workflow Generation Routes (Legacy - for analysis only)
-  app.post('/api/ai/analyze', async (req, res) => {
+  app.post('/api/ai/analyze', requireAuth, rateLimit, async (req, res) => {
     try {
       const request: WorkflowRequest = req.body;
       
@@ -315,7 +346,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/ai/generate', async (req, res) => {
+  app.post('/api/ai/generate', requireAuth, rateLimit, async (req, res) => {
     try {
       const { request, analysis } = req.body;
       
@@ -343,7 +374,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/ai/deploy', async (req, res) => {
+  app.post('/api/ai/deploy', requireAuth, rateLimit, async (req, res) => {
     try {
       const { workflow } = req.body;
       
@@ -471,7 +502,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/mcp/sessions', async (req, res) => {
+  app.post('/api/mcp/sessions', requireAuth, rateLimit, async (req, res) => {
     try {
       const { userRequest } = req.body;
       
@@ -508,7 +539,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Timeline Step Management
-  app.post('/api/mcp/sessions/:id/steps/:stepName/start', async (req, res) => {
+  app.post('/api/mcp/sessions/:id/steps/:stepName/start', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id, stepName } = req.params;
       
@@ -531,7 +562,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/mcp/sessions/:id/steps/:stepName/complete', async (req, res) => {
+  app.post('/api/mcp/sessions/:id/steps/:stepName/complete', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id, stepName } = req.params;
       
@@ -554,7 +585,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/mcp/sessions/:id/steps/:stepName/fail', async (req, res) => {
+  app.post('/api/mcp/sessions/:id/steps/:stepName/fail', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id, stepName } = req.params;
       
@@ -607,7 +638,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/mcp/sessions/:id/notes', async (req, res) => {
+  app.post('/api/mcp/sessions/:id/notes', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id } = req.params;
       const { title, content, type = 'analysis' } = req.body;
@@ -644,7 +675,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/mcp/notes/:id', async (req, res) => {
+  app.put('/api/mcp/notes/:id', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id } = req.params;
       const updates = req.body;
@@ -682,7 +713,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/mcp/notes/:id', async (req, res) => {
+  app.delete('/api/mcp/notes/:id', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id } = req.params;
       
@@ -719,7 +750,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Command Management (for in-place editing)
-  app.post('/api/mcp/commands', async (req, res) => {
+  app.post('/api/mcp/commands', requireAuth, rateLimit, async (req, res) => {
     try {
       const { command, commandType, sessionId } = req.body;
       
@@ -773,7 +804,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/mcp/commands/:id/execute', async (req, res) => {
+  app.put('/api/mcp/commands/:id/execute', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id } = req.params;
       const { result } = req.body;
@@ -796,7 +827,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Command Processing - Parse and execute commands
-  app.post('/api/mcp/sessions/:id/commands/execute', async (req, res) => {
+  app.post('/api/mcp/sessions/:id/commands/execute', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id: sessionId } = req.params;
       const { command } = req.body;
@@ -851,7 +882,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Command Rollback - Undo a command
-  app.post('/api/mcp/commands/:id/rollback', async (req, res) => {
+  app.post('/api/mcp/commands/:id/rollback', requireAuth, rateLimit, async (req, res) => {
     try {
       const { id: commandId } = req.params;
       const result = await mcpCommandProcessor.rollbackCommand(commandId);
