@@ -11,6 +11,7 @@ import { storage } from "./storage.js";
 import { n8nApi } from "./services/n8n-api";
 import { aiWorkflowGenerator, type WorkflowRequest, testOpenAIConnection } from "./services/ai-workflow-generator";
 import { McpSessionManager } from "./services/mcp-session-manager";
+import { McpCommandProcessor } from "./services/mcp-command-processor";
 import { z } from "zod";
 // Validation utilities for MCP API endpoints
 
@@ -416,6 +417,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Initialize MCP Session Manager
   const mcpSessionManager = new McpSessionManager(storage);
+  const mcpCommandProcessor = new McpCommandProcessor(storage);
 
   // ===== MCP ENHANCED FEATURES API ENDPOINTS =====
 
@@ -789,6 +791,114 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({
         success: false,
         message: error.message || 'Failed to execute command'
+      });
+    }
+  });
+
+  // Command Processing - Parse and execute commands
+  app.post('/api/mcp/sessions/:id/commands/execute', async (req, res) => {
+    try {
+      const { id: sessionId } = req.params;
+      const { command } = req.body;
+      
+      if (!command || typeof command !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Command is required and must be a string'
+        });
+      }
+
+      // Parse command
+      const parsedCommand = mcpCommandProcessor.parseCommand(command);
+      
+      // Execute command
+      const result = await mcpCommandProcessor.executeCommand(sessionId, parsedCommand);
+      
+      if (result.success) {
+        res.json({ 
+          success: true, 
+          result: result.result,
+          command: parsedCommand
+        });
+      } else {
+        res.status(400).json({
+          success: false,
+          message: result.error || 'Command execution failed'
+        });
+      }
+    } catch (error: any) {
+      console.error('Error executing command:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to execute command'
+      });
+    }
+  });
+
+  // Command History - Get all commands for a session
+  app.get('/api/mcp/sessions/:id/commands', async (req, res) => {
+    try {
+      const { id: sessionId } = req.params;
+      const commands = await storage.getMcpCommands(sessionId);
+      res.json({ commands });
+    } catch (error: any) {
+      console.error('Error fetching commands:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch commands'
+      });
+    }
+  });
+
+  // Command Rollback - Undo a command
+  app.post('/api/mcp/commands/:id/rollback', async (req, res) => {
+    try {
+      const { id: commandId } = req.params;
+      const result = await mcpCommandProcessor.rollbackCommand(commandId);
+      
+      if (result.success) {
+        res.json({ 
+          success: true, 
+          result: result.result
+        });
+      } else {
+        res.status(400).json({
+          success: false,
+          message: result.error || 'Command rollback failed'
+        });
+      }
+    } catch (error: any) {
+      console.error('Error rolling back command:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to rollback command'
+      });
+    }
+  });
+
+  // Command Validation - Test command parsing without execution
+  app.post('/api/mcp/commands/validate', async (req, res) => {
+    try {
+      const { command } = req.body;
+      
+      if (!command || typeof command !== 'string') {
+        return res.status(400).json({
+          success: false,
+          message: 'Command is required and must be a string'
+        });
+      }
+
+      const parsedCommand = mcpCommandProcessor.parseCommand(command);
+      res.json({ 
+        success: true, 
+        parsedCommand,
+        isValid: true
+      });
+    } catch (error: any) {
+      res.json({
+        success: false,
+        message: error.message,
+        isValid: false
       });
     }
   });
