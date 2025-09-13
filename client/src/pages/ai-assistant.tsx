@@ -106,7 +106,11 @@ export default function AiAssistant() {
   };
 
   const handleModifyWorkflow = () => {
+    console.log('🔧 handleModifyWorkflow called - selectedWorkflow:', selectedWorkflow);
+    console.log('🔧 handleModifyWorkflow called - modificationDescription:', modificationDescription);
+    
     if (!selectedWorkflow || !modificationDescription.trim()) {
+      console.log('❌ Validation failed - selectedWorkflow:', selectedWorkflow, 'description:', modificationDescription);
       toast({
         title: "Information Required",
         description: "Please select a workflow and describe the modifications you want to make.",
@@ -115,6 +119,7 @@ export default function AiAssistant() {
       return;
     }
     
+    console.log('✅ Starting workflow modification for workflow ID:', selectedWorkflow.id);
     setStep('building');
     modifyWorkflowMutation.mutate({ 
       workflowId: selectedWorkflow.id, 
@@ -275,6 +280,7 @@ export default function AiAssistant() {
                       </div>
                     ) : workflows?.success && workflows.workflows?.length > 0 ? (
                       <Select 
+                        value={selectedWorkflow?.id || ""}
                         onValueChange={(value) => {
                           const workflow = workflows.workflows.find((w: any) => w.id === value);
                           setSelectedWorkflow(workflow);

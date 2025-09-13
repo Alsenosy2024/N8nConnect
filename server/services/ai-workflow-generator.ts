@@ -877,6 +877,11 @@ Consider:
   // Helper method to generate modified workflow
   async generateModifiedWorkflow(existingWorkflow: any, description: string, analysis: WorkflowAnalysis): Promise<GeneratedWorkflow> {
     try {
+      // CRITICAL SAFEGUARD: Ensure existingWorkflow is not undefined
+      if (!existingWorkflow) {
+        throw new Error("No existing workflow provided for modification. Please select a workflow first.");
+      }
+
       // Handle vague requests like "fix it" with more specific guidance
       let enhancedDescription = description;
       if (description.toLowerCase().includes('fix') && description.length < 20) {
