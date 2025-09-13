@@ -229,13 +229,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // List n8n workflows for modification
   app.get('/api/workflows', async (req, res) => {
     try {
-      const workflows = await n8nApi.listWorkflows();
+      console.log('🔍 Calling n8nApi.listWorkflows()...');
+      const result = await n8nApi.listWorkflows();
+      console.log('🔍 Result from listWorkflows:', {
+        success: result.success,
+        workflowCount: result.workflows?.length || 0,
+        message: result.message,
+        workflowsType: typeof result.workflows,
+        isArray: Array.isArray(result.workflows),
+        firstFew: typeof result.workflows === 'string' ? result.workflows.substring(0, 100) : Array.isArray(result.workflows) ? JSON.stringify(result.workflows.slice(0, 2)) : 'Not an array'
+      });
       res.json({
         success: true,
-        workflows: workflows.data || []
+        workflows: result.workflows || []
       });
     } catch (error: any) {
-      console.error('Error fetching workflows:', error);
+      console.error('❌ Error fetching workflows:', error);
       res.status(500).json({
         success: false,
         message: error.message || 'Failed to fetch workflows'

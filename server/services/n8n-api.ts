@@ -37,7 +37,7 @@ export class N8nApiService {
     this.apiKey = process.env.N8N_API_KEY || '';
     
     this.client = axios.create({
-      baseURL: `${this.baseUrl}/api/v1`,
+      baseURL: `${this.baseUrl.replace(/\/$/, '')}/api/v1`,
       headers: {
         'X-N8N-API-KEY': this.apiKey,
         'Content-Type': 'application/json',
@@ -141,15 +141,26 @@ export class N8nApiService {
       if (options.offset) params.offset = options.offset;
       if (options.active !== undefined) params.active = options.active;
 
+      console.log('🔍 N8N listWorkflows - Making request to:', `${this.baseUrl}/api/v1/workflows`);
+      console.log('🔍 N8N listWorkflows - Params:', params);
+      console.log('🔍 N8N listWorkflows - Headers:', this.client.defaults.headers);
+      
       const response = await this.client.get('/workflows', { params });
+      
+      console.log('🔍 N8N listWorkflows - Response status:', response.status);
+      console.log('🔍 N8N listWorkflows - Response headers content-type:', response.headers['content-type']);
+      console.log('🔍 N8N listWorkflows - Response data type:', typeof response.data);
+      console.log('🔍 N8N listWorkflows - Response data isArray:', Array.isArray(response.data));
+      console.log('🔍 N8N listWorkflows - Response data first 100 chars:', typeof response.data === 'string' ? response.data.substring(0, 100) : JSON.stringify(response.data).substring(0, 100));
       
       return {
         success: true,
-        workflows: response.data.data,
-        total: response.data.nextCursor ? undefined : response.data.data.length,
+        workflows: response.data.data || response.data,
+        total: (response.data.data || response.data).length,
         message: 'Workflows retrieved successfully'
       };
     } catch (error: any) {
+      console.error('❌ N8N listWorkflows - Error:', error.response?.status, error.response?.data, error.message);
       return {
         success: false,
         message: error.response?.data?.message || error.message || 'Failed to list workflows'

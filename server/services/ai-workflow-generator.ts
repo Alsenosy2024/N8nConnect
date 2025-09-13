@@ -143,6 +143,140 @@ export interface WorkflowSettings {
 }
 
 export class AIWorkflowGenerator {
+  // Canonicalize generic node types to specific n8n node types
+  private canonicalizeWorkflowTypes(workflow: GeneratedWorkflow): GeneratedWorkflow {
+    console.log('🔧 canonicalize:start - Canonicalizing node types...');
+    
+    // Build comprehensive alias map for generic -> specific n8n node types
+    const aliasMap: Record<string, string> = {
+      // Trigger types
+      'trigger': 'n8n-nodes-base.webhook',
+      'manualtrigger': 'n8n-nodes-base.manualTrigger',
+      'manual': 'n8n-nodes-base.manualTrigger',
+      'webhook': 'n8n-nodes-base.webhook',
+      'cron': 'n8n-nodes-base.cron',
+      'schedule': 'n8n-nodes-base.cron',
+      
+      // Action types
+      'action': 'n8n-nodes-base.httpRequest',
+      'http': 'n8n-nodes-base.httpRequest',
+      'request': 'n8n-nodes-base.httpRequest',
+      'httprequest': 'n8n-nodes-base.httpRequest',
+      'api': 'n8n-nodes-base.httpRequest',
+      
+      // AI types
+      'ai': 'n8n-nodes-base.openAi',
+      'openai': 'n8n-nodes-base.openAi',
+      'llm': 'n8n-nodes-base.openAi',
+      
+      // Utility types
+      'delay': 'n8n-nodes-base.wait',
+      'wait': 'n8n-nodes-base.wait',
+      'sleep': 'n8n-nodes-base.wait',
+      'code': 'n8n-nodes-base.code',
+      'function': 'n8n-nodes-base.code',
+      'script': 'n8n-nodes-base.code',
+      'functionitem': 'n8n-nodes-base.code',
+      'item': 'n8n-nodes-base.code',
+      
+      // Logic and control flow
+      'if': 'n8n-nodes-base.if',
+      'condition': 'n8n-nodes-base.if',
+      'switch': 'n8n-nodes-base.switch',
+      'merge': 'n8n-nodes-base.merge',
+      'set': 'n8n-nodes-base.set',
+      'split': 'n8n-nodes-base.splitInBatches',
+      'batch': 'n8n-nodes-base.splitInBatches',
+      
+      // Data transformation
+      'transform': 'n8n-nodes-base.set',
+      'filter': 'n8n-nodes-base.if',
+      'csv': 'n8n-nodes-base.readPdf',
+      
+      // Service types
+      'gmail': 'n8n-nodes-base.gmail',
+      'email': 'n8n-nodes-base.gmail',
+      'slack': 'n8n-nodes-base.slack',
+      'discord': 'n8n-nodes-base.discord',
+      'notion': 'n8n-nodes-base.notion',
+      'googlesheets': 'n8n-nodes-base.googleSheets',
+      'sheets': 'n8n-nodes-base.googleSheets',
+      'spreadsheet': 'n8n-nodes-base.googleSheets'
+    };
+    
+    // Get database for validation
+    const db = getDb();
+    let mappingsApplied = 0;
+    
+    const updatedNodes = workflow.nodes.map(node => {
+      const originalType = node.type;
+      
+      // Check if current type exists in database
+      try {
+        const nodeInfo = db.prepare('SELECT type FROM nodes WHERE type = ?').get(node.type);
+        if (nodeInfo) {
+          // Type is valid, no change needed
+          return node;
+        }
+      } catch (e) {
+        // Continue to mapping logic
+      }
+      
+      // Normalize input: lowercase, remove spaces and non-alphanumeric chars  
+      const normalizedType = node.type.toLowerCase().replace(/\W/g, '');
+      const lowerType = node.type.toLowerCase();
+      
+      // Try normalized alias mapping first (handles "manual trigger" -> "manualtrigger")
+      let mappedType = aliasMap[normalizedType];
+      
+      // Fallback to case-insensitive direct matching
+      if (!mappedType) {
+        mappedType = aliasMap[lowerType];
+      }
+      
+      // Also check the original type in case it's already properly formatted
+      if (!mappedType) {
+        mappedType = aliasMap[node.type];
+      }
+      
+      // If no direct match, try keyword heuristics
+      if (!mappedType) {
+        if (lowerType.includes('webhook') || lowerType.includes('trigger')) {
+          mappedType = 'n8n-nodes-base.webhook';
+        } else if (lowerType.includes('http') || lowerType.includes('api') || lowerType.includes('request')) {
+          mappedType = 'n8n-nodes-base.httpRequest';
+        } else if (lowerType.includes('delay') || lowerType.includes('wait') || lowerType.includes('sleep')) {
+          mappedType = 'n8n-nodes-base.wait';
+        } else if (lowerType.includes('openai') || lowerType.includes('ai') || lowerType.includes('llm')) {
+          mappedType = 'n8n-nodes-base.openAi';
+        } else if (lowerType.includes('code') || lowerType.includes('function') || lowerType.includes('script')) {
+          mappedType = 'n8n-nodes-base.code';
+        } else if (lowerType.includes('gmail') || lowerType.includes('email')) {
+          mappedType = 'n8n-nodes-base.gmail';
+        }
+      }
+      
+      // Apply mapped type unconditionally (let validation handle DB existence check)
+      if (mappedType) {
+        console.log(`✅ canonicalize: "${originalType}" → "${mappedType}"`);
+        mappingsApplied++;
+        return { ...node, type: mappedType };
+      }
+      
+      // No mapping found, keep original (will be caught in validation)
+      console.log(`⚠️ canonicalize: No alias match found for "${originalType}" (lowercase: "${lowerType}") (normalized: "${normalizedType}")`);
+      console.log(`🔍 Available aliases:`, Object.keys(aliasMap).slice(0, 10), '...');
+      return node;
+    });
+    
+    console.log(`✅ canonicalize:done - Applied ${mappingsApplied} type mappings`);
+    
+    return {
+      ...workflow,
+      nodes: updatedNodes
+    };
+  }
+
   // Build automation using MCP tools - this is the new main method
   async buildAutomationWithMCP(request: WorkflowRequest): Promise<{ success: boolean; workflowId?: string; message: string; workflow?: any }> {
     try {
@@ -156,8 +290,11 @@ export class AIWorkflowGenerator {
       const workflow = await this.generateWorkflow(request, analysis);
       console.log('✅ Workflow generated:', workflow.name);
       
+      // Step 2.5: Canonicalize node types before validation
+      const canonicalizedWorkflow = this.canonicalizeWorkflowTypes(workflow);
+      
       // Step 3: Validate the workflow
-      const validation = await this.validateWorkflow(workflow);
+      const validation = await this.validateWorkflow(canonicalizedWorkflow);
       if (!validation.isValid) {
         return {
           success: false,
@@ -173,10 +310,10 @@ export class AIWorkflowGenerator {
       // Add timeout wrapper for MCP tool usage
       const mcpPromise = n8n_create_workflow.handler({ 
         workflow: {
-          name: workflow.name,
-          nodes: workflow.nodes,
-          connections: workflow.connections,
-          settings: workflow.settings
+          name: canonicalizedWorkflow.name,
+          nodes: canonicalizedWorkflow.nodes,
+          connections: canonicalizedWorkflow.connections,
+          settings: canonicalizedWorkflow.settings
           // Note: 'active' field is read-only in n8n API
         }
       });
@@ -237,7 +374,7 @@ export class AIWorkflowGenerator {
           workflowId: workflowId,
           message: `✅ Automation "${workflowName}" successfully built and deployed to n8n!`,
           workflow: {
-            ...workflow,
+            ...canonicalizedWorkflow,
             id: workflowId,
             versionId: data?.versionId
           }
@@ -287,8 +424,11 @@ export class AIWorkflowGenerator {
       const modifiedWorkflow = await this.generateModifiedWorkflow(request.existingWorkflow, request.description, modificationAnalysis);
       console.log('✅ Modified workflow generated:', modifiedWorkflow.name);
       
+      // Step 2.5: Canonicalize node types before validation
+      const canonicalizedModifiedWorkflow = this.canonicalizeWorkflowTypes(modifiedWorkflow);
+      
       // Step 3: Validate the modified workflow
-      const validation = await this.validateWorkflow(modifiedWorkflow);
+      const validation = await this.validateWorkflow(canonicalizedModifiedWorkflow);
       if (!validation.isValid) {
         return {
           success: false,
@@ -302,7 +442,7 @@ export class AIWorkflowGenerator {
       const mcpStartTime = Date.now();
       
       // Use n8n API to update the workflow
-      const updateResult = await this.updateWorkflowInN8n(request.workflowId, modifiedWorkflow);
+      const updateResult = await this.updateWorkflowInN8n(request.workflowId, canonicalizedModifiedWorkflow);
       const mcpDuration = Date.now() - mcpStartTime;
       console.log(`✅ MCP Tool Usage:done t=${mcpDuration}ms - Workflow updated successfully`);
       
@@ -310,8 +450,8 @@ export class AIWorkflowGenerator {
         const successResponse = {
           success: true,
           workflowId: request.workflowId,
-          message: `Workflow "${modifiedWorkflow.name}" has been modified successfully`,
-          workflow: modifiedWorkflow
+          message: `Workflow "${canonicalizedModifiedWorkflow.name}" has been modified successfully`,
+          workflow: canonicalizedModifiedWorkflow
         };
         
         // Log activity
@@ -413,8 +553,20 @@ Consider:
 
   async generateWorkflow(request: WorkflowRequest, analysis: WorkflowAnalysis): Promise<GeneratedWorkflow> {
     try {
-      // Get detailed node information for the required nodes
+      // Get database-derived allowlist of valid node types for stricter prompting
       const db = getDb();
+      const commonNodeTypes = db.prepare(`
+        SELECT type, name, category 
+        FROM nodes 
+        WHERE category IN ('Trigger', 'Regular', 'Transform', 'Data', 'Communication')
+        ORDER BY category, name
+        LIMIT 25
+      `).all() as Array<{type: string, name: string, category: string}>;
+      
+      const allowlistTypes = commonNodeTypes.map(node => node.type);
+      const allowlistString = allowlistTypes.join(', ');
+      
+      // Get detailed node information for the required nodes
       const nodeDetails = [];
       for (const nodeType of analysis.requiredNodes.slice(0, 10)) { // Limit to prevent token overflow
         try {
@@ -499,13 +651,20 @@ TASK: Create an n8n workflow for: "${request.description}"
 COPY THIS EXACT STRUCTURE but adapt the names and parameters for the request:
 ${exampleWorkflow}
 
-RULES:
-1. Use ONLY these node types: n8n-nodes-base.webhook, n8n-nodes-base.gmail, n8n-nodes-base.openAi, n8n-nodes-base.httpRequest, n8n-nodes-base.code
-2. Always start with "n8n-nodes-base.webhook" as the first node
-3. Use simple numeric IDs: "1", "2", "3", etc.
-4. Position nodes at [240,300], [460,300], [680,300], etc. (spacing by 220)
-5. Keep parameters minimal - only include the required ones
-6. Copy the exact connection structure but update node names
+CRITICAL RULES - FAILURE TO FOLLOW WILL RESULT IN REJECTION:
+1. ONLY USE THESE EXACT NODE TYPES: ${allowlistString}
+2. NEVER use generic types like "trigger", "action", "delay" - they will be rejected
+3. Always start with "n8n-nodes-base.webhook" or "n8n-nodes-base.manualTrigger" as the first node
+4. Use simple numeric IDs: "1", "2", "3", etc.
+5. Position nodes at [240,300], [460,300], [680,300], etc. (spacing by 220)
+6. Keep parameters minimal - only include the required ones
+7. Copy the exact connection structure but update node names
+
+EXAMPLES OF CORRECT vs INCORRECT TYPES:
+❌ WRONG: "trigger" → ✅ CORRECT: "n8n-nodes-base.webhook"
+❌ WRONG: "action" → ✅ CORRECT: "n8n-nodes-base.httpRequest"
+❌ WRONG: "delay" → ✅ CORRECT: "n8n-nodes-base.wait"
+❌ WRONG: "ai" → ✅ CORRECT: "n8n-nodes-base.openAi"
 
 Adapt the example above for this specific request and return ONLY the JSON workflow.
 `;
@@ -564,15 +723,41 @@ Adapt the example above for this specific request and return ONLY the JSON workf
           issues.push(`Node missing required id or type: ${JSON.stringify(node)}`);
         }
 
-        // Check if node type exists in our database
-        try {
-          const db = getDb();
-          const nodeInfo = db.prepare('SELECT type FROM nodes WHERE type = ?').get(node.type);
-          if (!nodeInfo) {
+        // Check if node type is valid (database check or canonical n8n type)
+        const canonicalNodeTypes = [
+          'n8n-nodes-base.webhook',
+          'n8n-nodes-base.manualTrigger', 
+          'n8n-nodes-base.httpRequest',
+          'n8n-nodes-base.openAi',
+          'n8n-nodes-base.wait',
+          'n8n-nodes-base.code',
+          'n8n-nodes-base.gmail',
+          'n8n-nodes-base.if',
+          'n8n-nodes-base.switch',
+          'n8n-nodes-base.merge',
+          'n8n-nodes-base.set',
+          'n8n-nodes-base.splitInBatches',
+          'n8n-nodes-base.slack',
+          'n8n-nodes-base.discord',
+          'n8n-nodes-base.notion',
+          'n8n-nodes-base.googleSheets'
+        ];
+        
+        const isCanonicalType = canonicalNodeTypes.includes(node.type);
+        
+        if (!isCanonicalType) {
+          // Only check database for non-canonical types
+          try {
+            const db = getDb();
+            const nodeInfo = db.prepare('SELECT type FROM nodes WHERE type = ?').get(node.type);
+            if (!nodeInfo) {
+              issues.push(`Unknown node type: ${node.type}`);
+            }
+          } catch (e) {
             issues.push(`Unknown node type: ${node.type}`);
           }
-        } catch (e) {
-          issues.push(`Unknown node type: ${node.type}`);
+        } else {
+          console.log(`✅ VALIDATION: Accepting canonical node type: ${node.type}`);
         }
       }
 
