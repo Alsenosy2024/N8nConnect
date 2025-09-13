@@ -27,7 +27,7 @@ async function callWithLLMTimeout(
 ) {
   const { timeoutMs = 30000, maxTokens = 1200, fallbackModel = 'gpt-4o-mini' } = options;
   
-  // Add defaults to params
+  // Add defaults to params  
   const enhancedParams = {
     ...params,
     max_tokens: maxTokens,
@@ -117,7 +117,7 @@ export interface GeneratedWorkflow {
   name: string;
   description: string;
   nodes: WorkflowNode[];
-  connections: WorkflowConnection[];
+  connections: Record<string, any>;  // n8n uses object format, not array
   settings: WorkflowSettings;
 }
 
@@ -688,14 +688,44 @@ Adapt the example above for this specific request and return ONLY the JSON workf
 
       const workflowData = JSON.parse(response.choices[0].message.content!);
       
+      // CRITICAL SAFEGUARDS: Ensure we never return empty nodes or invalid workflow
+      const finalNodes = workflowData.nodes && workflowData.nodes.length > 0 
+        ? workflowData.nodes 
+        : [];
+
+      // Ensure connections is an object (not array) for n8n compatibility  
+      const finalConnections = (workflowData.connections && typeof workflowData.connections === 'object' && !Array.isArray(workflowData.connections)) 
+        ? workflowData.connections 
+        : {};
+
+      // Validate we have at least one trigger node for new workflows
+      const hasTrigger = finalNodes.some(node => {
+        return node.type && (
+          node.type.includes('trigger') || 
+          node.type.includes('webhook') ||
+          node.type.includes('cron') ||
+          node.type.includes('manual')
+        );
+      });
+
+      if (finalNodes.length === 0) {
+        throw new Error("Generated workflow has no nodes. Please provide a more specific description of the automation you want to create.");
+      }
+
+      if (!hasTrigger) {
+        throw new Error("Generated workflow has no trigger node. Every workflow needs a trigger to start execution.");
+      }
+
+      console.log(`🔍 Generated workflow: ${finalNodes.length} nodes, trigger: ${hasTrigger}`);
+      
       // Filter out read-only fields from AI-generated settings
       const { active, ...allowedSettings } = workflowData.settings || {};
       
       return {
         name: workflowData.name || `Generated Workflow - ${new Date().toLocaleDateString()}`,
         description: workflowData.description || analysis.summary,
-        nodes: workflowData.nodes || [],
-        connections: workflowData.connections || {},
+        nodes: finalNodes,
+        connections: finalConnections,
         settings: {}  // Empty settings object to avoid n8n API validation issues
       };
 
@@ -796,18 +826,24 @@ Adapt the example above for this specific request and return ONLY the JSON workf
   // Helper method to analyze workflow modification requests
   async analyzeWorkflowModification(description: string, existingWorkflow: any): Promise<WorkflowAnalysis> {
     try {
+      // Handle vague requests by providing more context
+      let enhancedDescription = description;
+      if (description.toLowerCase().includes('fix') && description.length < 20) {
+        enhancedDescription = `Fix any issues in this workflow by: 1) Ensuring all nodes are properly connected, 2) Adding any missing required parameters, 3) Fixing any configuration errors, 4) Optimizing the workflow structure for better reliability`;
+      }
+
       const prompt = `
 You are an expert n8n workflow analyst. Analyze this modification request for an existing workflow.
 
 EXISTING WORKFLOW: ${JSON.stringify(existingWorkflow, null, 2)}
 
-MODIFICATION REQUEST: "${description}"
+MODIFICATION REQUEST: "${enhancedDescription}"
 
 Analyze what changes need to be made and respond with JSON in this exact format:
 {
   "summary": "Clear summary of what changes will be made",
   "requiredNodes": ["list", "of", "new", "node", "types", "needed"],
-  "estimatedComplexity": "simple|medium|complex",
+  "estimatedComplexity": "simple|medium|complex", 
   "suggestedTriggers": ["trigger", "types", "that", "might", "change"],
   "dataFlow": ["step-by-step", "description", "of", "new", "data", "flow"],
   "potentialIssues": ["possible", "challenges", "with", "modifications"]
@@ -818,6 +854,7 @@ Consider:
 - What new nodes might be needed
 - How data flow might be affected
 - Compatibility with existing connections
+- If the request is vague like "fix it", focus on common workflow issues like missing connections, incorrect parameters, or missing error handling
 `;
 
       const openai = getOpenAI();
@@ -840,21 +877,29 @@ Consider:
   // Helper method to generate modified workflow
   async generateModifiedWorkflow(existingWorkflow: any, description: string, analysis: WorkflowAnalysis): Promise<GeneratedWorkflow> {
     try {
+      // Handle vague requests like "fix it" with more specific guidance
+      let enhancedDescription = description;
+      if (description.toLowerCase().includes('fix') && description.length < 20) {
+        enhancedDescription = `Fix any issues in this workflow: ensure all nodes are connected properly, add missing parameters, fix configuration errors, and add error handling where needed. Keep all existing functionality intact.`;
+      }
+
       const prompt = `
 You are an expert n8n workflow developer. Modify this existing workflow based on the request.
 
 EXISTING WORKFLOW: ${JSON.stringify(existingWorkflow, null, 2)}
 
-MODIFICATION REQUEST: "${description}"
+MODIFICATION REQUEST: "${enhancedDescription}"
 
 ANALYSIS: ${JSON.stringify(analysis, null, 2)}
 
-RULES:
-1. Keep existing nodes and connections that don't need to change
-2. Only modify/add/remove what's necessary for the request
-3. Maintain proper node IDs and connections
-4. Use appropriate positioning for any new nodes
-5. Keep the same overall structure where possible
+CRITICAL RULES:
+1. ALWAYS include all existing nodes unless specifically asked to remove them
+2. NEVER return an empty nodes array - keep at least the existing nodes
+3. Only modify/add/remove what's necessary for the request
+4. Maintain proper node IDs and connections
+5. Use appropriate positioning for any new nodes
+6. Keep the same overall structure where possible
+7. If request is vague, make conservative improvements like adding error handling
 
 Return the COMPLETE modified workflow as JSON with this structure:
 {
@@ -864,6 +909,8 @@ Return the COMPLETE modified workflow as JSON with this structure:
   "connections": {...},
   "settings": {}
 }
+
+IMPORTANT: The nodes array MUST contain at least the existing workflow nodes.
 `;
 
       const openai = getOpenAI();
@@ -879,12 +926,46 @@ Return the COMPLETE modified workflow as JSON with this structure:
 
       const workflowData = JSON.parse(response.choices[0].message.content!);
       
+      // CRITICAL SAFEGUARDS: Ensure we never return empty nodes or invalid workflow
+      const finalNodes = workflowData.nodes && workflowData.nodes.length > 0 
+        ? workflowData.nodes 
+        : existingWorkflow.nodes || [];
+
+      // Ensure connections is an object (not array) for n8n compatibility  
+      const finalConnections = (workflowData.connections && typeof workflowData.connections === 'object') 
+        ? workflowData.connections 
+        : existingWorkflow.connections || {};
+
+      console.log(`🔍 Final nodes count: ${finalNodes.length} (original: ${existingWorkflow.nodes?.length || 0})`);
+      
+      // Validate we have at least one trigger node
+      const hasTrigger = finalNodes.some(node => {
+        return node.type.includes('trigger') || 
+               node.type.includes('webhook') ||
+               node.type.includes('cron') ||
+               node.type.includes('manual');
+      });
+
+      if (!hasTrigger && finalNodes.length > 0) {
+        console.warn('⚠️  WARNING: Generated workflow has no trigger node, preserving original structure');
+        // If generated workflow has no trigger but original did, keep original structure
+        if (existingWorkflow.nodes && existingWorkflow.nodes.some(n => n.type.includes('trigger') || n.type.includes('webhook'))) {
+          return {
+            name: workflowData.name || existingWorkflow.name || 'Modified Workflow',
+            description: workflowData.description || analysis.summary,
+            nodes: existingWorkflow.nodes,
+            connections: existingWorkflow.connections || {},
+            settings: existingWorkflow.settings || {}
+          };
+        }
+      }
+      
       return {
         name: workflowData.name || existingWorkflow.name || 'Modified Workflow',
         description: workflowData.description || analysis.summary,
-        nodes: workflowData.nodes || [],
-        connections: workflowData.connections || {},
-        settings: {}
+        nodes: finalNodes,
+        connections: finalConnections,
+        settings: existingWorkflow.settings || {}
       };
     } catch (error: any) {
       throw new Error(`Failed to generate modified workflow: ${error.message}`);
