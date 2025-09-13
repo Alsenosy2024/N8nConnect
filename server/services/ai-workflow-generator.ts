@@ -30,7 +30,7 @@ async function callWithLLMTimeout(
   // Add defaults to params  
   const enhancedParams = {
     ...params,
-    max_tokens: maxTokens,
+    max_completion_tokens: maxTokens,
     temperature: 0.2
   };
   
