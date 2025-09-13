@@ -133,12 +133,169 @@ export const get_database_statistics: Tool = {
     const total = db.prepare('SELECT COUNT(*) AS c FROM nodes').get().c as number;
     const withProps = db.prepare('SELECT COUNT(*) AS c FROM node_properties').get().c as number;
     const withDocs = db.prepare('SELECT COUNT(*) AS c FROM node_docs').get().c as number;
+    const withOps = db.prepare('SELECT COUNT(DISTINCT node_type) AS c FROM node_operations').get().c as number;
     const aiCount = db.prepare('SELECT COUNT(*) AS c FROM nodes WHERE is_ai_tool = 1').get().c as number;
+    
+    const propCoverage = total > 0 ? ((withProps / total) * 100).toFixed(1) : '0.0';
+    const opCoverage = total > 0 ? ((withOps / total) * 100).toFixed(1) : '0.0';
+    const docCoverage = total > 0 ? ((withDocs / total) * 100).toFixed(1) : '0.0';
+    
     return { content: asJsonContent({
       nodes: total,
       nodes_with_properties: withProps,
       nodes_with_docs: withDocs,
-      ai_tools: aiCount
+      nodes_with_operations: withOps,
+      ai_tools: aiCount,
+      coverage: {
+        properties: `${withProps}/${total} (${propCoverage}%)`,
+        operations: `${withOps}/${total} (${opCoverage}%)`,
+        documentation: `${withDocs}/${total} (${docCoverage}%)`
+      }
+    }) };
+  }
+};
+
+export const list_ai_tools: Tool = {
+  name: 'list_ai_tools',
+  description: 'List AI-capable nodes (those that can be used as AI tools).',
+  inputSchema: { 
+    type: 'object', 
+    properties: {
+      limit: { type: 'integer', minimum: 1, default: 50 },
+      offset: { type: 'integer', minimum: 0, default: 0 }
+    }, 
+    additionalProperties: false 
+  },
+  handler: async ({ limit = 50, offset = 0 }) => {
+    const db = getDb();
+    const rows = db.prepare(`
+      SELECT type, name, category, version, source
+      FROM nodes 
+      WHERE is_ai_tool = 1 
+      ORDER BY name ASC 
+      LIMIT ? OFFSET ?
+    `).all(limit, offset);
+    
+    const total = db.prepare('SELECT COUNT(*) as count FROM nodes WHERE is_ai_tool = 1').get() as { count: number };
+    
+    return { content: asJsonContent({ 
+      count: rows.length, 
+      total: total.count, 
+      items: rows 
+    }) };
+  }
+};
+
+export const get_node_for_task: Tool = {
+  name: 'get_node_for_task',
+  description: 'Get pre-configured node templates for common tasks.',
+  inputSchema: { 
+    type: 'object', 
+    properties: {
+      task: { type: 'string', description: 'Task description (e.g., "send_email", "webhook_trigger", "ai_chat")' }
+    }, 
+    required: ['task'], 
+    additionalProperties: false 
+  },
+  handler: async ({ task }) => {
+    const db = getDb();
+    
+    // Search for nodes matching the task description
+    const searchResults = db.prepare(`
+      SELECT n.type, n.name, n.category, p.schema_json, d.markdown
+      FROM nodes n
+      LEFT JOIN node_properties p ON n.type = p.node_type
+      LEFT JOIN node_docs d ON n.type = d.node_type
+      WHERE n.name LIKE ? OR n.category LIKE ? OR d.markdown LIKE ?
+      ORDER BY 
+        CASE 
+          WHEN n.name LIKE ? THEN 1
+          WHEN n.category LIKE ? THEN 2
+          ELSE 3
+        END
+      LIMIT 5
+    `).all(`%${task}%`, `%${task}%`, `%${task}%`, `%${task}%`, `%${task}%`);
+
+    const templates = searchResults.map((node: any) => {
+      const template = {
+        type: node.type,
+        name: `${node.name} Template`,
+        parameters: {}
+      };
+
+      // Add some basic pre-configured parameters based on task type
+      if (task.includes('email') && node.type.includes('gmail')) {
+        template.parameters = {
+          operation: 'send',
+          resource: 'message',
+          subject: '{{$json.subject || "Subject"}}',
+          message: '{{$json.message || "Message content"}}'
+        };
+      } else if (task.includes('webhook') && node.type.includes('webhook')) {
+        template.parameters = {
+          httpMethod: 'POST',
+          path: '/webhook',
+          responseMode: 'onReceived'
+        };
+      } else if (task.includes('ai') && node.type.includes('openAi')) {
+        template.parameters = {
+          operation: 'chat',
+          model: 'gpt-3.5-turbo',
+          messages: [{ role: 'user', content: '{{$json.prompt || "Hello!"}}' }]
+        };
+      }
+
+      return template;
+    });
+
+    return { content: asJsonContent({ 
+      task, 
+      count: templates.length, 
+      templates 
+    }) };
+  }
+};
+
+export const search_node_properties: Tool = {
+  name: 'search_node_properties',
+  description: 'Search for specific properties within a node type.',
+  inputSchema: { 
+    type: 'object', 
+    properties: {
+      nodeType: { type: 'string' },
+      propertyName: { type: 'string', description: 'Property name to search for (e.g., "auth", "credentials", "url")' }
+    }, 
+    required: ['nodeType', 'propertyName'], 
+    additionalProperties: false 
+  },
+  handler: async ({ nodeType, propertyName }) => {
+    const db = getDb();
+    const row = db.prepare('SELECT schema_json, essentials_json FROM node_properties WHERE node_type = ?').get(nodeType);
+    
+    if (!row) {
+      return { content: asJsonContent({ error: `No properties found for ${nodeType}` }) };
+    }
+
+    const schema = JSON.parse(row.schema_json || '{}');
+    const essentials = row.essentials_json ? JSON.parse(row.essentials_json) : null;
+    
+    const matchingProperties: any = {};
+    
+    // Search in schema properties
+    if (schema.properties) {
+      for (const [key, value] of Object.entries(schema.properties)) {
+        if (key.toLowerCase().includes(propertyName.toLowerCase())) {
+          matchingProperties[key] = value;
+        }
+      }
+    }
+
+    return { content: asJsonContent({ 
+      nodeType, 
+      propertyName, 
+      found: Object.keys(matchingProperties).length > 0,
+      properties: matchingProperties,
+      essentials: essentials || {}
     }) };
   }
 };

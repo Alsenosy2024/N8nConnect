@@ -3,13 +3,13 @@ import { Server } from '@modelcontextprotocol/sdk/server/server';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio';
 import type { Tool } from '@modelcontextprotocol/sdk/types';
 
-import { tools_documentation, list_nodes, search_nodes, get_node_info, get_node_essentials, get_database_statistics } from '../tools/documentation.js';
-import { validate_node_minimal, validate_node_operation, validate_workflow } from '../tools/validation.js';
-import { n8n_create_workflow, n8n_get_workflow, n8n_list_workflows, n8n_update_workflow, n8n_list_executions, n8n_test_connection } from '../tools/management.js';
+import { tools_documentation, list_nodes, search_nodes, get_node_info, get_node_essentials, get_database_statistics, list_ai_tools, get_node_for_task, search_node_properties } from '../tools/documentation.js';
+import { validate_node_minimal, validate_node_operation, validate_workflow, validate_workflow_connections, validate_workflow_expressions } from '../tools/validation.js';
+import { n8n_create_workflow, n8n_get_workflow, n8n_list_workflows, n8n_update_workflow, n8n_list_executions, n8n_test_connection, n8n_validate_workflow, n8n_update_partial_workflow, n8n_trigger_webhook_workflow } from '../tools/management.js';
 
 const mgmtTools = async () => {
   if (process.env.N8N_API_URL && process.env.N8N_API_KEY) {
-    return [n8n_create_workflow, n8n_get_workflow, n8n_list_workflows, n8n_update_workflow, n8n_list_executions, n8n_test_connection] as Tool[];
+    return [n8n_create_workflow, n8n_get_workflow, n8n_list_workflows, n8n_update_workflow, n8n_list_executions, n8n_test_connection, n8n_validate_workflow, n8n_update_partial_workflow, n8n_trigger_webhook_workflow] as Tool[];
   }
   return [];
 };
@@ -30,9 +30,14 @@ async function main() {
     get_node_info,
     get_node_essentials,
     get_database_statistics,
+    list_ai_tools,
+    get_node_for_task,
+    search_node_properties,
     validate_node_minimal,
     validate_node_operation,
     validate_workflow,
+    validate_workflow_connections,
+    validate_workflow_expressions,
     ...(await mgmtTools())
   ];
 
