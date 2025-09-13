@@ -426,7 +426,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Step 2: Use AI to modify the workflow
       const result = await aiWorkflowGenerator.modifyWorkflowWithMCP({
         workflowId,
-        existingWorkflow: existingWorkflow.data,
+        existingWorkflow: existingWorkflow.workflow,
         description,
         userId: 'anonymous'
       });
