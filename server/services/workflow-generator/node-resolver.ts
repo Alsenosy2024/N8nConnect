@@ -9,6 +9,32 @@ export interface NodeMatch {
   confidence: number;
 }
 
+interface NodeRow {
+  type: string;
+  name: string;
+  category: string | null;
+  version: string | null;
+  is_ai_tool: number;
+  source: string;
+}
+
+interface NodeOperationRow {
+  operation: string;
+}
+
+interface NodePropertyRow {
+  node_type: string;
+  schema_json: string;
+  essentials_json: string | null;
+}
+
+interface NodeSearchRow {
+  node_type: string;
+  name: string;
+  category: string | null;
+  markdown: string | null;
+}
+
 export class NodeResolver {
   private nodeCache: Map<string, NodeMatch[]> = new Map();
   private aliasMap: Map<string, string[]> = new Map();
@@ -37,7 +63,6 @@ export class NodeResolver {
       return this.nodeCache.get(cacheKey)!;
     }
 
-    const db = getDb();
     const matches: NodeMatch[] = [];
 
     try {
@@ -69,19 +94,26 @@ export class NodeResolver {
     const db = getDb();
     const normalizedIntent = intent.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-    const results = await db
-      .select()
-      .from(nodes)
-      .where(like(sql`lower(replace(${nodes.type}, '-', ''))`, `%${normalizedIntent}%`));
+    try {
+      const stmt = db.prepare(`
+        SELECT type, name, category, version, is_ai_tool, source 
+        FROM nodes 
+        WHERE lower(replace(type, '-', '')) LIKE ?
+      `);
+      const results = stmt.all(`%${normalizedIntent}%`) as NodeRow[];
 
-    return results.map(node => ({
-      type: node.type,
-      displayName: node.displayName,
-      description: node.description || '',
-      operations: [], // Will be populated later
-      isAvailable: true,
-      confidence: 0.9
-    }));
+      return results.map(node => ({
+        type: node.type,
+        displayName: node.name,
+        description: `${node.name} node for ${node.category || 'general'} operations`,
+        operations: [], // Will be populated later if needed
+        isAvailable: true,
+        confidence: 0.9
+      }));
+    } catch (error) {
+      console.error('Error in findDirectMatches:', error);
+      return [];
+    }
   }
 
   private async findAliaMatches(intent: string): Promise<NodeMatch[]> {
@@ -105,41 +137,89 @@ export class NodeResolver {
 
   private async findFuzzyMatches(intent: string): Promise<NodeMatch[]> {
     const db = getDb();
-    const keywords = intent.toLowerCase().split(/\s+/);
+    const keywords = intent.toLowerCase().split(/\s+/).filter(k => k.length > 2);
 
-    const results = await db
-      .select()
-      .from(nodes)
-      .where(
-        sql`lower(${nodes.description}) LIKE ANY(${keywords.map(k => `%${k}%`)})`
-      );
+    if (keywords.length === 0) {
+      return [];
+    }
 
-    return results.map(node => ({
-      type: node.type,
-      displayName: node.displayName,
-      description: node.description || '',
-      operations: [],
-      isAvailable: true,
-      confidence: 0.6
-    }));
+    try {
+      // Try FTS search first
+      const ftsStmt = db.prepare(`
+        SELECT node_type, name, category, markdown 
+        FROM node_search 
+        WHERE node_search MATCH ? 
+        LIMIT 10
+      `);
+      
+      try {
+        const searchQuery = keywords.join(' OR ');
+        const ftsResults = ftsStmt.all(searchQuery) as NodeSearchRow[];
+        
+        if (ftsResults.length > 0) {
+          return ftsResults.map(result => ({
+            type: result.node_type,
+            displayName: result.name,
+            description: result.markdown?.substring(0, 200) || `${result.name} node`,
+            operations: [],
+            isAvailable: true,
+            confidence: 0.7
+          }));
+        }
+      } catch (ftsError) {
+        // FTS might fail if index is not populated, fall back to LIKE search
+        console.warn('FTS search failed, falling back to LIKE search:', ftsError);
+      }
+
+      // Fallback to LIKE search on nodes table
+      const likeConditions = keywords.map(() => 'lower(name) LIKE ?').join(' OR ');
+      const stmt = db.prepare(`
+        SELECT type, name, category, version, is_ai_tool, source 
+        FROM nodes 
+        WHERE ${likeConditions}
+        LIMIT 10
+      `);
+      
+      const likeParams = keywords.map(k => `%${k}%`);
+      const results = stmt.all(...likeParams) as NodeRow[];
+
+      return results.map(node => ({
+        type: node.type,
+        displayName: node.name,
+        description: `${node.name} node for ${node.category || 'general'} operations`,
+        operations: [],
+        isAvailable: true,
+        confidence: 0.6
+      }));
+    } catch (error) {
+      console.error('Error in findFuzzyMatches:', error);
+      return [];
+    }
   }
 
   private async getNodesByType(nodeType: string): Promise<NodeMatch[]> {
     const db = getDb();
 
-    const results = await db
-      .select()
-      .from(nodes)
-      .where(like(nodes.type, `%${nodeType}%`));
+    try {
+      const stmt = db.prepare(`
+        SELECT type, name, category, version, is_ai_tool, source 
+        FROM nodes 
+        WHERE type LIKE ?
+      `);
+      const results = stmt.all(`%${nodeType}%`) as NodeRow[];
 
-    return results.map(node => ({
-      type: node.type,
-      displayName: node.displayName,
-      description: node.description || '',
-      operations: [],
-      isAvailable: true,
-      confidence: 0.7
-    }));
+      return results.map(node => ({
+        type: node.type,
+        displayName: node.name,
+        description: `${node.name} node for ${node.category || 'general'} operations`,
+        operations: [],
+        isAvailable: true,
+        confidence: 0.7
+      }));
+    } catch (error) {
+      console.error('Error in getNodesByType:', error);
+      return [];
+    }
   }
 
   private deduplicateMatches(matches: NodeMatch[]): NodeMatch[] {
@@ -157,12 +237,14 @@ export class NodeResolver {
     const db = getDb();
 
     try {
-      const operations = await db
-        .select({ operation: nodeOperations.operation })
-        .from(nodeOperations)
-        .where(eq(nodeOperations.nodeType, nodeType));
+      const stmt = db.prepare(`
+        SELECT DISTINCT operation 
+        FROM node_operations 
+        WHERE node_type = ?
+      `);
+      const operations = stmt.all(nodeType) as NodeOperationRow[];
 
-      return operations.map(op => op.operation);
+      return operations.map(op => op.operation).filter(op => op); // Filter out null/empty operations
     } catch (error) {
       console.error(`Error getting operations for ${nodeType}:`, error);
       return [];
@@ -173,26 +255,31 @@ export class NodeResolver {
     const db = getDb();
 
     try {
-      let query = db
-        .select()
-        .from(nodeProperties)
-        .where(eq(nodeProperties.nodeType, nodeType));
+      const stmt = db.prepare(`
+        SELECT node_type, schema_json, essentials_json 
+        FROM node_properties 
+        WHERE node_type = ?
+      `);
+      const properties = stmt.all(nodeType) as NodePropertyRow[];
 
-      if (operation) {
-        query = query.where(eq(nodeProperties.operation, operation));
+      if (properties.length === 0) {
+        return {};
       }
 
-      const properties = await query;
-      
       const result: Record<string, any> = {};
-      properties.forEach(prop => {
-        result[prop.name] = {
-          type: prop.type,
-          required: prop.required,
-          defaultValue: prop.defaultValue,
-          description: prop.description
-        };
-      });
+      
+      for (const prop of properties) {
+        try {
+          // Try to parse the essentials first, then schema_json as fallback
+          const jsonData = prop.essentials_json || prop.schema_json;
+          if (jsonData) {
+            const parsed = JSON.parse(jsonData);
+            Object.assign(result, parsed);
+          }
+        } catch (jsonError) {
+          console.warn(`Failed to parse JSON for ${nodeType}:`, jsonError);
+        }
+      }
 
       return result;
     } catch (error) {
