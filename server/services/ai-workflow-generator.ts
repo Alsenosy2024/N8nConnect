@@ -274,6 +274,76 @@ export class AIWorkflowGenerator {
     }
   }
 
+  // Modify existing workflow using MCP tools
+  async modifyWorkflowWithMCP(request: { workflowId: string; existingWorkflow: any; description: string; userId: string }): Promise<{ success: boolean; workflowId?: string; message: string; workflow?: any }> {
+    try {
+      console.log('🔧 AI Assistant starting workflow modification using MCP...');
+      
+      // Step 1: Analyze the modification request
+      const modificationAnalysis = await this.analyzeWorkflowModification(request.description, request.existingWorkflow);
+      console.log('✅ Modification analysis complete:', modificationAnalysis.summary);
+      
+      // Step 2: Generate the modified workflow
+      const modifiedWorkflow = await this.generateModifiedWorkflow(request.existingWorkflow, request.description, modificationAnalysis);
+      console.log('✅ Modified workflow generated:', modifiedWorkflow.name);
+      
+      // Step 3: Validate the modified workflow
+      const validation = await this.validateWorkflow(modifiedWorkflow);
+      if (!validation.isValid) {
+        return {
+          success: false,
+          message: `Modified workflow validation failed: ${validation.issues.join(', ')}`
+        };
+      }
+      console.log('✅ Modified workflow validated');
+      
+      // Step 4: Use MCP tool to update workflow in n8n
+      console.log('🔧 MCP Tool Usage:start - Updating workflow in n8n...');
+      const mcpStartTime = Date.now();
+      
+      // Use n8n API to update the workflow
+      const updateResult = await this.updateWorkflowInN8n(request.workflowId, modifiedWorkflow);
+      const mcpDuration = Date.now() - mcpStartTime;
+      console.log(`✅ MCP Tool Usage:done t=${mcpDuration}ms - Workflow updated successfully`);
+      
+      if (updateResult.success) {
+        const successResponse = {
+          success: true,
+          workflowId: request.workflowId,
+          message: `Workflow "${modifiedWorkflow.name}" has been modified successfully`,
+          workflow: modifiedWorkflow
+        };
+        
+        // Log activity
+        try {
+          await storage.logActivity({
+            action: 'AI workflow modified via MCP',
+            description: `AI assistant modified workflow "${modifiedWorkflow.name}" using MCP protocol: ${request.description}`,
+            timestamp: new Date().toISOString(),
+            status: 'success'
+          });
+          console.log('✅ Activity logged successfully');
+        } catch (storageError: any) {
+          console.log('⚠️ Storage logging failed (non-critical):', storageError.message);
+        }
+        
+        return successResponse;
+      } else {
+        return {
+          success: false,
+          message: updateResult.message || 'Failed to update workflow via MCP'
+        };
+      }
+      
+    } catch (error: any) {
+      console.error('❌ Error modifying workflow with MCP:', error);
+      return {
+        success: false,
+        message: `Failed to modify workflow: ${error.message}`
+      };
+    }
+  }
+
   async analyzeWorkflowRequest(request: WorkflowRequest): Promise<WorkflowAnalysis> {
     try {
       // Get available nodes from SQLite database for context
@@ -534,6 +604,136 @@ Adapt the example above for this specific request and return ONLY the JSON workf
       return {
         isValid: false,
         issues: [`Validation error: ${error.message}`]
+      };
+    }
+  }
+
+  // Helper method to analyze workflow modification requests
+  async analyzeWorkflowModification(description: string, existingWorkflow: any): Promise<WorkflowAnalysis> {
+    try {
+      const prompt = `
+You are an expert n8n workflow analyst. Analyze this modification request for an existing workflow.
+
+EXISTING WORKFLOW: ${JSON.stringify(existingWorkflow, null, 2)}
+
+MODIFICATION REQUEST: "${description}"
+
+Analyze what changes need to be made and respond with JSON in this exact format:
+{
+  "summary": "Clear summary of what changes will be made",
+  "requiredNodes": ["list", "of", "new", "node", "types", "needed"],
+  "estimatedComplexity": "simple|medium|complex",
+  "suggestedTriggers": ["trigger", "types", "that", "might", "change"],
+  "dataFlow": ["step-by-step", "description", "of", "new", "data", "flow"],
+  "potentialIssues": ["possible", "challenges", "with", "modifications"]
+}
+
+Consider:
+- What parts of the existing workflow need to change
+- What new nodes might be needed
+- How data flow might be affected
+- Compatibility with existing connections
+`;
+
+      const openai = getOpenAI();
+      const response = await callWithLLMTimeout(openai, {
+        model: "gpt-5",
+        messages: [{ role: "user", content: prompt }],
+        response_format: { type: "json_object" }
+      }, {
+        timeoutMs: 30000,
+        maxTokens: 800,
+        fallbackModel: 'gpt-4o-mini'
+      });
+
+      return JSON.parse(response.choices[0].message.content!);
+    } catch (error: any) {
+      throw new Error(`Failed to analyze workflow modification: ${error.message}`);
+    }
+  }
+
+  // Helper method to generate modified workflow
+  async generateModifiedWorkflow(existingWorkflow: any, description: string, analysis: WorkflowAnalysis): Promise<GeneratedWorkflow> {
+    try {
+      const prompt = `
+You are an expert n8n workflow developer. Modify this existing workflow based on the request.
+
+EXISTING WORKFLOW: ${JSON.stringify(existingWorkflow, null, 2)}
+
+MODIFICATION REQUEST: "${description}"
+
+ANALYSIS: ${JSON.stringify(analysis, null, 2)}
+
+RULES:
+1. Keep existing nodes and connections that don't need to change
+2. Only modify/add/remove what's necessary for the request
+3. Maintain proper node IDs and connections
+4. Use appropriate positioning for any new nodes
+5. Keep the same overall structure where possible
+
+Return the COMPLETE modified workflow as JSON with this structure:
+{
+  "name": "Modified workflow name",
+  "description": "Description of modifications",
+  "nodes": [...],
+  "connections": {...},
+  "settings": {}
+}
+`;
+
+      const openai = getOpenAI();
+      const response = await callWithLLMTimeout(openai, {
+        model: "gpt-5",
+        messages: [{ role: "user", content: prompt }],
+        response_format: { type: "json_object" }
+      }, {
+        timeoutMs: 35000,
+        maxTokens: 1500,
+        fallbackModel: 'gpt-4o-mini'
+      });
+
+      const workflowData = JSON.parse(response.choices[0].message.content!);
+      
+      return {
+        name: workflowData.name || existingWorkflow.name || 'Modified Workflow',
+        description: workflowData.description || analysis.summary,
+        nodes: workflowData.nodes || [],
+        connections: workflowData.connections || {},
+        settings: {}
+      };
+    } catch (error: any) {
+      throw new Error(`Failed to generate modified workflow: ${error.message}`);
+    }
+  }
+
+  // Helper method to update workflow in n8n
+  async updateWorkflowInN8n(workflowId: string, workflow: GeneratedWorkflow): Promise<{ success: boolean; message?: string }> {
+    try {
+      // Import n8n API service
+      const { n8nApi } = await import('../services/n8n');
+      
+      const updateResult = await n8nApi.updateWorkflow(workflowId, {
+        name: workflow.name,
+        nodes: workflow.nodes,
+        connections: workflow.connections,
+        settings: workflow.settings
+      });
+
+      if (updateResult.success) {
+        return {
+          success: true,
+          message: `Workflow updated successfully`
+        };
+      } else {
+        return {
+          success: false,
+          message: updateResult.message || 'Failed to update workflow'
+        };
+      }
+    } catch (error: any) {
+      return {
+        success: false,
+        message: `Error updating workflow: ${error.message}`
       };
     }
   }

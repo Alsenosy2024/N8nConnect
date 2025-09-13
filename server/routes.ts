@@ -226,6 +226,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // List n8n workflows for modification
+  app.get('/api/workflows', requireAuth, rateLimit, async (req, res) => {
+    try {
+      const workflows = await n8nApi.listWorkflows();
+      res.json({
+        success: true,
+        workflows: workflows.data || []
+      });
+    } catch (error: any) {
+      console.error('Error fetching workflows:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to fetch workflows'
+      });
+    }
+  });
+
   app.get("/api/workflows/metrics/:workflowId", async (req, res) => {
     try {
       const { workflowId } = req.params;
@@ -370,6 +387,47 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({
         success: false,
         message: error.message || 'Failed to generate workflow'
+      });
+    }
+  });
+
+  // Modify existing workflow using AI
+  app.post('/api/ai/modify', requireAuth, rateLimit, async (req, res) => {
+    try {
+      const { workflowId, description } = req.body;
+      
+      if (!workflowId || !description) {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'Workflow ID and modification description are required' 
+        });
+      }
+
+      console.log('🔧 Modifying workflow with AI:', workflowId, description);
+      
+      // Step 1: Get the existing workflow
+      const existingWorkflow = await n8nApi.getWorkflow(workflowId);
+      if (!existingWorkflow.success) {
+        return res.status(404).json({
+          success: false,
+          message: 'Workflow not found'
+        });
+      }
+
+      // Step 2: Use AI to modify the workflow
+      const result = await aiWorkflowGenerator.modifyWorkflowWithMCP({
+        workflowId,
+        existingWorkflow: existingWorkflow.data,
+        description,
+        userId: 'anonymous'
+      });
+
+      res.json(result);
+    } catch (error: any) {
+      console.error('Error modifying workflow with AI:', error);
+      res.status(500).json({
+        success: false,
+        message: error.message || 'Failed to modify workflow'
       });
     }
   });

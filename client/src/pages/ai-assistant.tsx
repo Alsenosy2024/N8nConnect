@@ -6,7 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
-import { Bot, Sparkles, CheckCircle, AlertCircle, Zap, Send, Loader } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Bot, Sparkles, CheckCircle, AlertCircle, Zap, Send, Loader, Edit } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -14,6 +15,9 @@ export default function AiAssistant() {
   const [description, setDescription] = useState("");
   const [builtWorkflow, setBuiltWorkflow] = useState<any | null>(null);
   const [step, setStep] = useState<'describe' | 'building' | 'complete'>('describe');
+  const [mode, setMode] = useState<'create' | 'modify'>('create');
+  const [selectedWorkflow, setSelectedWorkflow] = useState<any | null>(null);
+  const [modificationDescription, setModificationDescription] = useState("");
   const { toast } = useToast();
 
   // Test OpenAI connection
@@ -22,19 +26,16 @@ export default function AiAssistant() {
     refetchInterval: 30000,
   });
 
+  // Fetch existing workflows for modification
+  const { data: workflows, isLoading: loadingWorkflows } = useQuery({
+    queryKey: ['/api/workflows'],
+    enabled: mode === 'modify',
+  });
+
   // Build automation with MCP - NEW MAIN METHOD
   const buildAutomationMutation = useMutation({
     mutationFn: async (request: { description: string }) => {
-      const response = await fetch('/api/ai/build', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(request),
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
+      const response = await apiRequest('POST', '/api/ai/build', request);
       return await response.json();
     },
     onSuccess: (data: any) => {
@@ -60,6 +61,35 @@ export default function AiAssistant() {
     },
   });
 
+  // Modify workflow with MCP
+  const modifyWorkflowMutation = useMutation({
+    mutationFn: async (request: { workflowId: string; description: string }) => {
+      const response = await apiRequest('POST', '/api/ai/modify', request);
+      return await response.json();
+    },
+    onSuccess: (data: any) => {
+      if (data.success) {
+        setBuiltWorkflow(data);
+        setStep('complete');
+        queryClient.invalidateQueries({ queryKey: ['/api/activity'] });
+        toast({
+          title: "🎉 Workflow Modified Successfully!",
+          description: `Your workflow "${data.workflow?.name || 'Untitled'}" has been modified using MCP protocol.`,
+        });
+      } else {
+        throw new Error(data.message || 'Workflow modification failed');
+      }
+    },
+    onError: (error: any) => {
+      setStep('describe');
+      toast({
+        title: "❌ Workflow Modification Failed",
+        description: error.message || "Failed to modify your workflow.",
+        variant: "destructive",
+      });
+    },
+  });
+
   // Helper functions
   const handleBuildAutomation = () => {
     if (!description.trim()) {
@@ -75,10 +105,30 @@ export default function AiAssistant() {
     buildAutomationMutation.mutate({ description });
   };
 
+  const handleModifyWorkflow = () => {
+    if (!selectedWorkflow || !modificationDescription.trim()) {
+      toast({
+        title: "Information Required",
+        description: "Please select a workflow and describe the modifications you want to make.",
+        variant: "destructive",
+      });
+      return;
+    }
+    
+    setStep('building');
+    modifyWorkflowMutation.mutate({ 
+      workflowId: selectedWorkflow.id, 
+      description: modificationDescription 
+    });
+  };
+
   const handleStartOver = () => {
     setDescription("");
+    setModificationDescription("");
+    setSelectedWorkflow(null);
     setBuiltWorkflow(null);
     setStep('describe');
+    setMode('create');
   };
 
   return (
@@ -120,8 +170,45 @@ export default function AiAssistant() {
         <div className="flex-1 overflow-auto p-6">
           <div className="max-w-4xl mx-auto space-y-6">
             
-            {/* Describe Step */}
+            {/* Mode Selector */}
             {step === 'describe' && (
+              <Card data-testid="mode-selector">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Bot className="h-5 w-5 text-primary" />
+                    Choose Action
+                  </CardTitle>
+                  <CardDescription>
+                    Would you like to create a new automation or modify an existing one?
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex gap-4">
+                    <Button 
+                      variant={mode === 'create' ? 'default' : 'outline'}
+                      onClick={() => setMode('create')}
+                      className="flex-1"
+                      data-testid="button-create-mode"
+                    >
+                      <Sparkles className="h-4 w-4 mr-2" />
+                      Create New Automation
+                    </Button>
+                    <Button 
+                      variant={mode === 'modify' ? 'default' : 'outline'}
+                      onClick={() => setMode('modify')}
+                      className="flex-1"
+                      data-testid="button-modify-mode"
+                    >
+                      <Edit className="h-4 w-4 mr-2" />
+                      Modify Existing Workflow
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            
+            {/* Create New Automation */}
+            {step === 'describe' && mode === 'create' && (
               <Card data-testid="describe-step">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
@@ -153,6 +240,100 @@ export default function AiAssistant() {
                     </Button>
                   </div>
                   
+                  {!(connectionStatus as any)?.success && (
+                    <div className="text-sm text-muted-foreground bg-yellow-50 p-3 rounded-md border border-yellow-200">
+                      <AlertCircle className="h-4 w-4 inline mr-2" />
+                      AI service is not available. Please check the connection.
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Modify Existing Workflow */}
+            {step === 'describe' && mode === 'modify' && (
+              <Card data-testid="modify-step">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Edit className="h-5 w-5 text-primary" />
+                    Modify Existing Workflow
+                  </CardTitle>
+                  <CardDescription>
+                    Select a workflow to modify and describe the changes you want to make
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {/* Workflow Selection */}
+                  <div>
+                    <label className="text-sm font-medium mb-2 block">
+                      Select Workflow to Modify
+                    </label>
+                    {loadingWorkflows ? (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <Loader className="h-4 w-4 animate-spin" />
+                        Loading workflows...
+                      </div>
+                    ) : workflows?.success && workflows.workflows?.length > 0 ? (
+                      <Select 
+                        onValueChange={(value) => {
+                          const workflow = workflows.workflows.find((w: any) => w.id === value);
+                          setSelectedWorkflow(workflow);
+                        }}
+                        data-testid="select-workflow"
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Choose a workflow to modify..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {workflows.workflows.map((workflow: any) => (
+                            <SelectItem key={workflow.id} value={workflow.id}>
+                              {workflow.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <div className="text-sm text-muted-foreground p-3 bg-yellow-50 rounded-md border border-yellow-200">
+                        <AlertCircle className="h-4 w-4 inline mr-2" />
+                        No workflows found. Create some workflows first, then come back to modify them.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Modification Description */}
+                  <div>
+                    <label className="text-sm font-medium mb-2 block">
+                      Describe Your Modifications
+                    </label>
+                    <Textarea
+                      data-testid="input-modification-description"
+                      placeholder="Example: Add a delay of 5 minutes before sending the email..."
+                      value={modificationDescription}
+                      onChange={(e) => setModificationDescription(e.target.value)}
+                      className="min-h-32"
+                    />
+                  </div>
+                  
+                  <div className="flex gap-2">
+                    <Button 
+                      data-testid="button-modify-workflow"
+                      onClick={handleModifyWorkflow}
+                      disabled={!selectedWorkflow || !modificationDescription.trim() || !(connectionStatus as any)?.success}
+                      className="flex items-center gap-2"
+                    >
+                      <Edit className="h-4 w-4" />
+                      Modify Workflow with MCP
+                    </Button>
+                  </div>
+                  
+                  {selectedWorkflow && (
+                    <div className="p-3 bg-blue-50 rounded-md border border-blue-200">
+                      <p className="text-sm text-blue-800">
+                        <strong>Selected:</strong> {selectedWorkflow.name}
+                      </p>
+                    </div>
+                  )}
+
                   {!(connectionStatus as any)?.success && (
                     <div className="text-sm text-muted-foreground bg-yellow-50 p-3 rounded-md border border-yellow-200">
                       <AlertCircle className="h-4 w-4 inline mr-2" />
