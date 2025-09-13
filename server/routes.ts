@@ -9,9 +9,13 @@ import { executionMonitor } from "./services/execution-monitor.js";
 import { storage } from "./storage.js";
 import { n8nApi } from "./services/n8n-api";
 import { aiWorkflowGenerator, type WorkflowRequest, testOpenAIConnection } from "./services/ai-workflow-generator";
+import { WorkflowOrchestrator } from "./services/workflow-generator/workflow-orchestrator";
 import { McpSessionManager } from "./services/mcp-session-manager";
 import { McpCommandProcessor } from "./services/mcp-command-processor";
 import { z } from "zod";
+
+// Initialize the new modular workflow orchestrator
+const workflowOrchestrator = new WorkflowOrchestrator();
 // Validation utilities for MCP API endpoints
 
 // Security middleware for API authentication
