@@ -71,25 +71,26 @@ export class ConnectionsBuilder {
     }
 
     // Build outbound connections in n8n format: main: [[ { node, type, index } ]]
-    const outboundConnections: N8nConnection[][] = [];
-    
-    for (const targetId of targetNodeIds) {
-      const targetNode = allNodes.find(n => n.id === targetId);
-      if (targetNode) {
-        // Each output connection is an array (for multiple branches)
-        outboundConnections.push([{
-          node: targetNode.name,
-          type: 'main',
-          index: 0
-        }]);
-      }
-    }
-    
-    // Special handling for switch nodes (multiple output branches)
     if (this.isSwitchNode(sourceNode)) {
+      // Switch nodes have multiple output branches (one per condition)
       connections[sourceNode.name].main = this.buildSwitchOutputBranches(sourceNode, targetNodeIds, allNodes);
     } else {
-      connections[sourceNode.name].main = outboundConnections;
+      // Standard nodes have single output that can fan out to multiple targets
+      const singleOutputBranch: N8nConnection[] = [];
+      
+      for (const targetId of targetNodeIds) {
+        const targetNode = allNodes.find(n => n.id === targetId);
+        if (targetNode) {
+          singleOutputBranch.push({
+            node: targetNode.name,
+            type: 'main',
+            index: 0
+          });
+        }
+      }
+      
+      // All targets go under main[0] for non-router nodes
+      connections[sourceNode.name].main = singleOutputBranch.length > 0 ? [singleOutputBranch] : [];
     }
   }
 
