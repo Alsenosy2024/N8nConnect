@@ -16,19 +16,21 @@ export class ConnectionsBuilder {
       // Build dependency map from plan
       const dependencyMap = this.buildDependencyMap(plan);
       
-      // Create connections for each node
+      // Initialize all nodes with empty connections (n8n requires outbound format)
+      for (const node of nodes) {
+        connections[node.name] = { main: [] };
+      }
+      
+      // Create outbound connections for each node (source → target format)
       for (const node of nodes) {
         const planStep = plan.find(step => step.id === node.id);
         if (!planStep) continue;
         
-        const nodeConnections = this.buildNodeConnections(node, planStep, dependencyMap, nodes);
-        if (nodeConnections) {
-          connections[node.name] = nodeConnections;
-        }
+        this.buildOutboundConnections(node, planStep, dependencyMap, nodes, connections);
       }
       
-      // Special handling for routing nodes (Switch)
-      this.addSwitchConnections(connections, nodes, plan);
+      // Special handling for routing nodes (Switch) 
+      this.addSwitchOutboundConnections(connections, nodes, plan);
       
       console.log('✅ Connections built successfully');
       return connections;
@@ -48,160 +50,119 @@ export class ConnectionsBuilder {
     return dependencyMap;
   }
 
-  private buildNodeConnections(
-    node: NodeSpec,
+  private buildOutboundConnections(
+    sourceNode: NodeSpec,
     planStep: PlanStep, 
     dependencyMap: Map<string, string[]>,
-    allNodes: NodeSpec[]
-  ): Record<string, N8nConnection[]> | null {
-    const dependencies = dependencyMap.get(node.id) || [];
-    if (dependencies.length === 0) {
-      return null; // Trigger nodes typically have no incoming connections
+    allNodes: NodeSpec[],
+    connections: Record<string, any>
+  ): void {
+    // Find all nodes that depend on this source node (targets)
+    const targetNodeIds: string[] = [];
+    
+    for (const [nodeId, dependencies] of dependencyMap.entries()) {
+      if (dependencies.includes(sourceNode.id)) {
+        targetNodeIds.push(nodeId);
+      }
+    }
+    
+    if (targetNodeIds.length === 0) {
+      return; // No outbound connections
     }
 
-    const connections: Record<string, N8nConnection[]> = {};
+    // Build outbound connections in n8n format: main: [[ { node, type, index } ]]
+    const outboundConnections: N8nConnection[][] = [];
     
-    // Standard main input connection
-    connections.main = [];
-    
-    for (let i = 0; i < dependencies.length; i++) {
-      const depId = dependencies[i];
-      const depNode = allNodes.find(n => n.id === depId);
-      
-      if (depNode) {
-        connections.main.push({
-          node: depNode.name,
+    for (const targetId of targetNodeIds) {
+      const targetNode = allNodes.find(n => n.id === targetId);
+      if (targetNode) {
+        // Each output connection is an array (for multiple branches)
+        outboundConnections.push([{
+          node: targetNode.name,
           type: 'main',
           index: 0
-        });
+        }]);
       }
     }
     
-    // Special handling for specific node types
-    if (this.isSwitchNode(node)) {
-      // Switch nodes don't have main input in the same way
-      return this.buildSwitchInputConnections(node, dependencies, allNodes);
+    // Special handling for switch nodes (multiple output branches)
+    if (this.isSwitchNode(sourceNode)) {
+      connections[sourceNode.name].main = this.buildSwitchOutputBranches(sourceNode, targetNodeIds, allNodes);
+    } else {
+      connections[sourceNode.name].main = outboundConnections;
     }
-    
-    return connections;
   }
 
-  private buildSwitchInputConnections(
+  private buildSwitchOutputBranches(
     switchNode: NodeSpec,
-    dependencies: string[],
-    allNodes: NodeSpec[]
-  ): Record<string, N8nConnection[]> {
-    const connections: Record<string, N8nConnection[]> = {
-      main: []
-    };
-
-    if (dependencies.length > 0) {
-      const depNode = allNodes.find(n => n.id === dependencies[0]);
-      if (depNode) {
-        connections.main.push({
-          node: depNode.name,
-          type: 'main', 
-          index: 0
-        });
-      }
-    }
-
-    return connections;
-  }
-
-  private addSwitchConnections(
-    connections: Record<string, any>,
-    nodes: NodeSpec[],
-    plan: PlanStep[]
-  ) {
-    // Find switch/router nodes
-    const switchNodes = nodes.filter(node => this.isSwitchNode(node));
-    
-    for (const switchNode of switchNodes) {
-      const switchStep = plan.find(step => step.id === switchNode.id);
-      if (!switchStep) continue;
-      
-      // Find nodes that depend on this switch
-      const dependentSteps = plan.filter(step => 
-        step.dependencies.includes(switchNode.id)
-      );
-      
-      // Create output connections for switch
-      if (!connections[switchNode.name]) {
-        connections[switchNode.name] = {};
-      }
-      
-      connections[switchNode.name].main = this.buildSwitchOutputConnections(
-        switchNode, 
-        dependentSteps, 
-        nodes
-      );
-    }
-  }
-
-  private buildSwitchOutputConnections(
-    switchNode: NodeSpec,
-    dependentSteps: PlanStep[],
+    targetNodeIds: string[],
     allNodes: NodeSpec[]
   ): N8nConnection[][] {
-    const outputs: N8nConnection[][] = [];
+    // Switch nodes need separate output branches for each condition
+    const branches: N8nConnection[][] = [];
     
-    // Get the switch rules from parameters
+    // Get switch rules/conditions from parameters
     const rules = switchNode.parameters.rules || [];
+    const maxBranches = Math.max(rules.length, targetNodeIds.length, 2); // At least 2 branches
     
-    for (let i = 0; i < Math.max(rules.length, dependentSteps.length); i++) {
-      const outputConnections: N8nConnection[] = [];
+    for (let i = 0; i < maxBranches; i++) {
+      const branchConnections: N8nConnection[] = [];
       
-      if (i < dependentSteps.length) {
-        const dependentStep = dependentSteps[i];
-        const dependentNode = allNodes.find(n => n.id === dependentStep.id);
-        
-        if (dependentNode) {
-          outputConnections.push({
-            node: dependentNode.name,
+      // Assign target nodes to branches (round-robin if needed)
+      if (i < targetNodeIds.length) {
+        const targetNode = allNodes.find(n => n.id === targetNodeIds[i]);
+        if (targetNode) {
+          branchConnections.push({
+            node: targetNode.name,
             type: 'main',
             index: 0
           });
         }
       }
       
-      outputs.push(outputConnections);
+      branches.push(branchConnections);
     }
     
-    return outputs;
+    return branches;
   }
+
+  private addSwitchOutboundConnections(
+    connections: Record<string, any>,
+    nodes: NodeSpec[],
+    plan: PlanStep[]
+  ) {
+    // This method is now redundant since switch handling is done in buildOutboundConnections
+    // But keeping for backwards compatibility if needed
+    return;
+  }
+
 
   private isSwitchNode(node: NodeSpec): boolean {
     return node.type.includes('switch') || node.type.includes('if');
   }
 
-  // Validate connections structure
+  // Validate connections structure (updated for outbound format)
   validateConnections(connections: Record<string, any>, nodes: NodeSpec[]): {
     isValid: boolean;
     errors: string[];
   } {
     const errors: string[] = [];
     
-    // Check that all referenced nodes exist
-    for (const [nodeName, nodeConnections] of Object.entries(connections)) {
-      if (!nodes.find(n => n.name === nodeName)) {
-        errors.push(`Connection references non-existent node: ${nodeName}`);
+    // Check that all source nodes exist and their targets are valid
+    for (const [sourceNodeName, nodeConnections] of Object.entries(connections)) {
+      if (!nodes.find(n => n.name === sourceNodeName)) {
+        errors.push(`Connection references non-existent source node: ${sourceNodeName}`);
         continue;
       }
       
-      if (nodeConnections.main) {
-        for (const connectionGroup of nodeConnections.main) {
-          if (Array.isArray(connectionGroup)) {
-            // Switch node output format
-            for (const connection of connectionGroup) {
+      if (nodeConnections.main && Array.isArray(nodeConnections.main)) {
+        // Validate outbound connections: main: [[ { node, type, index } ]]
+        for (const outputBranch of nodeConnections.main) {
+          if (Array.isArray(outputBranch)) {
+            for (const connection of outputBranch) {
               if (!nodes.find(n => n.name === connection.node)) {
-                errors.push(`Connection references non-existent target node: ${connection.node}`);
+                errors.push(`Connection from ${sourceNodeName} references non-existent target node: ${connection.node}`);
               }
-            }
-          } else {
-            // Regular connection format
-            if (!nodes.find(n => n.name === connectionGroup.node)) {
-              errors.push(`Connection references non-existent target node: ${connectionGroup.node}`);
             }
           }
         }
@@ -214,10 +175,10 @@ export class ConnectionsBuilder {
       errors.push('Workflow must have at least one trigger node');
     }
     
-    // Check for orphaned nodes (except triggers)
+    // Check for orphaned nodes (except triggers) - need to check if any source connects to them
     const nonTriggerNodes = nodes.filter(node => !this.isTriggerNode(node));
     for (const node of nonTriggerNodes) {
-      const hasIncomingConnection = this.hasIncomingConnection(node, connections);
+      const hasIncomingConnection = this.hasIncomingConnectionOutbound(node, connections);
       if (!hasIncomingConnection) {
         errors.push(`Node ${node.name} has no incoming connections`);
       }
@@ -237,20 +198,17 @@ export class ConnectionsBuilder {
     );
   }
 
-  private hasIncomingConnection(node: NodeSpec, connections: Record<string, any>): boolean {
-    // Check if any other node connects to this node
-    for (const [_, nodeConnections] of Object.entries(connections)) {
-      if (nodeConnections.main) {
-        for (const connectionGroup of nodeConnections.main) {
-          if (Array.isArray(connectionGroup)) {
-            // Switch node output format
-            for (const connection of connectionGroup) {
+  private hasIncomingConnectionOutbound(node: NodeSpec, connections: Record<string, any>): boolean {
+    // Check if any source node connects to this target node (outbound format)
+    for (const [sourceNodeName, nodeConnections] of Object.entries(connections)) {
+      if (nodeConnections.main && Array.isArray(nodeConnections.main)) {
+        for (const outputBranch of nodeConnections.main) {
+          if (Array.isArray(outputBranch)) {
+            for (const connection of outputBranch) {
               if (connection.node === node.name) {
                 return true;
               }
             }
-          } else if (connectionGroup.node === node.name) {
-            return true;
           }
         }
       }
