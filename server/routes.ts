@@ -227,7 +227,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // List n8n workflows for modification
-  app.get('/api/workflows', requireAuth, rateLimit, async (req, res) => {
+  app.get('/api/workflows', async (req, res) => {
     try {
       const workflows = await n8nApi.listWorkflows();
       res.json({
@@ -295,7 +295,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // AI Test Connection Route
-  app.get('/api/ai/test-connection', requireAuth, async (req, res) => {
+  app.get('/api/ai/test-connection', async (req, res) => {
     try {
       const result = await testOpenAIConnection();
       res.json(result);
@@ -308,7 +308,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // AI Automation Building with MCP - NEW MAIN METHOD
-  app.post('/api/ai/build', requireAuth, rateLimit, async (req, res) => {
+  app.post('/api/ai/build', async (req, res) => {
     try {
       const { description } = req.body;
       
@@ -392,7 +392,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Modify existing workflow using AI
-  app.post('/api/ai/modify', requireAuth, rateLimit, async (req, res) => {
+  app.post('/api/ai/modify', async (req, res) => {
     try {
       const { workflowId, description } = req.body;
       
