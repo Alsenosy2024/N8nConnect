@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
+import AppLayout from '@/components/layout/app-layout';
 import { 
   Play, 
   Plus, 
@@ -218,7 +219,7 @@ const ConnectionLine: React.FC<{
 };
 
 // Main Canvas View Component
-export default function CanvasView() {
+function CanvasViewContent() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState<string>('');
@@ -314,41 +315,45 @@ export default function CanvasView() {
   // Generate n8n workflow from canvas
   const generateWorkflowMutation = useMutation({
     mutationFn: async () => {
-      const workflow = {
-        name: `${currentLayout.name} - Generated`,
-        nodes: currentLayout.nodes.map((node, index) => ({
-          id: node.id,
-          name: node.name,
-          type: node.type,
-          position: [node.position.x, node.position.y],
-          parameters: node.config,
-          ...(node.instructions && { 
-            notes: node.instructions,
-            notesInFlow: true
-          })
-        })),
-        connections: currentLayout.connections.reduce((acc, conn) => {
-          const fromNode = currentLayout.nodes.find(n => n.id === conn.from);
-          const toNode = currentLayout.nodes.find(n => n.id === conn.to);
-          if (fromNode && toNode) {
-            acc[fromNode.name] = acc[fromNode.name] || {};
-            acc[fromNode.name].main = acc[fromNode.name].main || [];
-            acc[fromNode.name].main.push([{ node: toNode.name, type: 'main', index: 0 }]);
-          }
-          return acc;
-        }, {} as any)
-      };
+      // Create a description that includes the canvas layout info
+      const nodeDescriptions = currentLayout.nodes.map(node => {
+        const baseDesc = `${node.name} (${node.type})`;
+        return node.instructions ? `${baseDesc}: ${node.instructions}` : baseDesc;
+      }).join(', ');
+      
+      const description = `Generate n8n workflow from Canvas "${currentLayout.name}" with nodes: ${nodeDescriptions}`;
 
-      return apiRequest('POST', '/api/ai/generate', {
-        sessionId,
-        description: `Generated from canvas: ${currentLayout.name}`,
-        workflow
+      const response = await fetch('/api/ai/build', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ description }),
       });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      return await response.json();
     },
     onSuccess: (data: any) => {
-      toast({ 
-        title: "n8n Workflow Generated!", 
-        description: `Workflow "${data?.workflowName || 'New Workflow'}" created successfully`
+      if (data.success) {
+        toast({ 
+          title: "🎉 n8n Workflow Generated!", 
+          description: `Your workflow "${data.workflow?.name || 'Canvas Workflow'}" has been created in n8n successfully.`
+        });
+        // Optionally refresh activities to show new workflow
+        queryClient.invalidateQueries({ queryKey: ['/api/activity'] });
+      } else {
+        throw new Error(data.message || 'Workflow generation failed');
+      }
+    },
+    onError: (error: any) => {
+      toast({
+        title: "❌ Workflow Generation Failed",
+        description: error.message || "Failed to generate n8n workflow from canvas.",
+        variant: "destructive",
       });
     }
   });
@@ -455,7 +460,7 @@ export default function CanvasView() {
   }, [layouts, sessionId]);
 
   return (
-    <div className="h-screen bg-gray-50 flex flex-col" data-testid="canvas-view">
+    <div className="h-full bg-gray-50 flex flex-col" data-testid="canvas-view">
       {/* Header */}
       <div className="bg-white border-b p-4 flex items-center justify-between">
         <div className="flex items-center gap-4">
@@ -884,5 +889,14 @@ export default function CanvasView() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// Wrapper component with layout
+export default function CanvasView() {
+  return (
+    <AppLayout>
+      <CanvasViewContent />
+    </AppLayout>
   );
 }
