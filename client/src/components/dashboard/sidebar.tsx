@@ -101,6 +101,18 @@ export default function Sidebar() {
           <i className="fas fa-robot"></i>
           <span>AI Assistant</span>
         </Link>
+        <Link 
+          href="/canvas" 
+          className={`flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
+            location === '/canvas' 
+              ? 'bg-primary text-primary-foreground' 
+              : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          }`} 
+          data-testid="nav-canvas"
+        >
+          <i className="fas fa-project-diagram"></i>
+          <span>Canvas</span>
+        </Link>
       </nav>
 
       <div className="p-4 border-t border-border" data-testid="sidebar-footer">
