@@ -637,7 +637,20 @@ export class MemStorage implements IStorage {
   }
 }
 
-// Import PostgreSQL implementation
-import { PostgresStorage } from './storage-postgres';
+// Initialize storage based on environment
+// Use PostgreSQL if DATABASE_URL is available, otherwise use MemStorage
+export let storage: IStorage;
 
-export const storage = new PostgresStorage();
+if (process.env.DATABASE_URL) {
+  try {
+    const { PostgresStorage } = require('./storage-postgres');
+    storage = new PostgresStorage();
+    console.log('✅ Using PostgreSQL storage');
+  } catch (error) {
+    console.warn('⚠️ Failed to initialize PostgreSQL, falling back to MemStorage:', error);
+    storage = new MemStorage();
+  }
+} else {
+  console.log('ℹ️ DATABASE_URL not set, using MemStorage for development');
+  storage = new MemStorage();
+}
